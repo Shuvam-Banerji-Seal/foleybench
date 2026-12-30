@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.shuvam_banerji_seal.foleybench</id>
+  <name>Foleybench</name>
+  <summary>Put sound to motion graphics</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.shuvam_banerji_seal"><name>Shuvam Banerji Seal</name></developer>
+  <description>
+    <p>Foleybench is a multitrack audio editor for motion designers. Load a video, drop sounds on the hits, fade and balance them, and put the mix back into the video.</p>
+    <ul>
+      <li>Editing with crossfades, volume lines and automation</li>
+      <li>Built-in effects, and a maker for whooshes, hits and clicks</li>
+      <li>Video preview in time with the sound, with marked cuts</li>
+      <li>Export to any common format at the loudness a platform asks for</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">foleybench.desktop</launchable>
+  <url type="homepage">https://shuvam-banerji-seal.github.io/foleybench/</url>
+  <url type="bugtracker">https://github.com/Shuvam-Banerji-Seal/foleybench/issues</url>
+  <url type="vcs-browser">https://github.com/Shuvam-Banerji-Seal/foleybench</url>
+  <provides><binary>foleybench</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="0.1.0" date="2026-12-31"/></releases>
+</component>

@@ -106,8 +106,8 @@ fn ffmpeg(path: &Path, why: String) -> Result<Raw, MediaError> {
     let n = channels.max(1) as usize;
     let mut ch = vec![Vec::with_capacity(out.stdout.len() / 4 / n); n];
     for frame in out.stdout.chunks_exact(4 * n) {
-        for (c, s) in frame.chunks_exact(4).enumerate() {
-            ch[c].push(f32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+        for (c, s) in frame.as_chunks::<4>().0.iter().enumerate() {
+            ch[c].push(f32::from_le_bytes(*s));
         }
     }
     Ok(Raw { rate, ch })

@@ -384,6 +384,13 @@ impl Project {
         self.tracks.iter_mut().find(|t| t.id == id).map(Arc::make_mut)
     }
 
+    /// Changes a track, if there is one with this id.
+    pub fn with_track(&mut self, id: Id, change: impl FnOnce(&mut Track)) {
+        if let Some(t) = self.track_mut(id) {
+            change(t);
+        }
+    }
+
     /// Which track and which clip.
     pub fn find(&self, clip: Id) -> Option<(usize, usize)> {
         self.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.id == clip).map(|c| (t, c)))

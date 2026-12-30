@@ -1,0 +1,74 @@
+//! Draws the app off-screen and saves pictures of it.
+//! `cargo run --example shots -- FOLDER [VIDEO]`
+
+use egui_kittest::Harness;
+use foleybench::{
+    actions::Action,
+    app::App,
+    demo,
+    settings::{Look, Settings},
+};
+use std::path::PathBuf;
+
+fn main() {
+    let mut a = std::env::args().skip(1);
+    let dir = PathBuf::from(a.next().unwrap_or("shots".into()));
+    let video = a.next().map(PathBuf::from);
+    std::fs::create_dir_all(&dir).expect("folder");
+    let shot = |name: &str, size: [f32; 2], set: &dyn Fn(&mut Settings), act: &dyn Fn(&mut App)| {
+        let mut st = Settings::default();
+        set(&mut st);
+        let sounds = std::env::temp_dir().join("foleybench-demo");
+        let mut h =
+            Harness::builder().with_size(size).with_max_steps(400).wgpu().build_eframe(|cc| App::new(&cc.egui_ctx, st, true, vec![]));
+        demo::fill(&mut h.state_mut().s, &sounds);
+        if let Some(v) = &video {
+            h.state_mut().s.add_video(v);
+        }
+        act(h.state_mut());
+        for _ in 0..140 {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        match h.render() {
+            Ok(i) => i.save(dir.join(format!("{name}.png"))).expect("save"),
+            Err(e) => panic!("{name}: {e}"),
+        }
+        println!("{name}");
+    };
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let want = |n: &str| only.is_empty() || only.split(',').any(|o| o == n);
+    if want("main") {
+        shot("main", [1440.0, 860.0], &|_| (), &|_| ());
+    }
+    if want("mixer") {
+        shot("mixer", [1440.0, 860.0], &|s| s.show_mixer = true, &|a| a.s.view.rack_of_track = true);
+    }
+    if want("track") {
+        shot("track", [1440.0, 860.0], &|_| (), &|a| {
+            a.s.track = a.s.project().tracks[0].id;
+            a.s.view.rack_of_track = true;
+        });
+    }
+    if want("light") {
+        shot("light", [1440.0, 860.0], &|s| s.look = Look::Light, &|_| ());
+    }
+    if want("export") {
+        shot("export", [1440.0, 860.0], &|_| (), &|a| a.s.run(Action::Export));
+    }
+    if want("palette") {
+        shot("palette", [1440.0, 860.0], &|_| (), &|a| a.s.run(Action::Palette));
+    }
+    if want("settings") {
+        shot("settings", [1440.0, 860.0], &|_| (), &|a| a.s.run(Action::Settings));
+    }
+    if want("empty") {
+        shot("empty", [1180.0, 700.0], &|_| (), &|a| a.s.replace(foley_core::Project::default()));
+    }
+    if want("master") {
+        shot("master", [1440.0, 860.0], &|_| (), &|a| {
+            a.s.track = foley_core::MASTER;
+            a.s.view.rack_of_track = true;
+        });
+    }
+}

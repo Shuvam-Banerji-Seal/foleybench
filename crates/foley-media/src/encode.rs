@@ -70,10 +70,17 @@ impl Default for Quality {
     }
 }
 
+/// A name beside the target that nobody else is writing to.
+fn beside(path: &Path, ending: &str) -> std::path::PathBuf {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    path.with_file_name(format!(".{}.{}-{n}.part.{ending}", path.file_stem().unwrap_or_default().to_string_lossy(), std::process::id()))
+}
+
 /// Writes a stereo file. A partly written file never replaces a good one.
 pub fn write(path: &Path, l: &[f32], r: &[f32], rate: u32, format: Format, q: Quality) -> Result<(), MediaError> {
     let fail = |e: String| MediaError::Write(e);
-    let tmp = path.with_file_name(format!(".{}.part.{}", path.file_stem().unwrap_or_default().to_string_lossy(), format.ending()));
+    let tmp = beside(path, format.ending());
     let done = if format == Format::Wav { wav(&tmp, l, r, rate, q) } else { through_ffmpeg(&tmp, l, r, rate, format, q) };
     if let Err(e) = done {
         let _ = std::fs::remove_file(&tmp);
@@ -168,7 +175,7 @@ pub fn mux(video: &Path, l: &[f32], r: &[f32], rate: u32, out: &Path, q: Quality
         return Err(MediaError::Write("the new video needs another name than the original".into()));
     }
     let ending = out.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase();
-    let sound = std::env::temp_dir().join(format!("foleybench-{}-{:x}.wav", std::process::id(), l.len()));
+    let sound = beside(&std::env::temp_dir().join("foleybench"), "wav");
     wav(&sound, l, r, rate, Quality { bits: 24, ..q })?;
     let kbps = format!("{}k", q.kbps.clamp(32, 512));
     let codec: &[&str] = match ending.as_str() {
@@ -176,7 +183,7 @@ pub fn mux(video: &Path, l: &[f32], r: &[f32], rate: u32, out: &Path, q: Quality
         "mov" | "mkv" if q.bits >= 24 && q.kbps == 0 => &["-c:a", "pcm_s24le"],
         _ => &["-c:a", "aac", "-b:a", &kbps],
     };
-    let tmp = out.with_file_name(format!(".{}.part.{ending}", out.file_stem().unwrap_or_default().to_string_lossy()));
+    let tmp = beside(out, &ending);
     let run = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-nostdin", "-i"])
         .arg(video)

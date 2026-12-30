@@ -1,7 +1,7 @@
 //! Making the finished mix as fast as the computer can.
 
 use crate::{
-    Builder, Missing,
+    Builder, Graph, Missing,
     build::mix_tail,
     loudness::{self, Loudness},
 };
@@ -37,9 +37,20 @@ pub struct Rendered {
     pub missing: Vec<Missing>,
 }
 
-/// Renders a project. `progress` gets a share from 0 to 1, and stops the work
-/// by returning false.
-pub fn render(p: &Project, pool: &mut Pool, o: &Render, mut progress: impl FnMut(f32) -> bool) -> Option<Rendered> {
+/// A render with everything it needs, so it can run on any thread.
+pub struct Job {
+    graph: Graph,
+    from: i64,
+    /// Samples asked for, and samples to wait for the tail after them.
+    len: usize,
+    ring: usize,
+    target: Option<(f64, f64)>,
+    pub missing: Vec<Missing>,
+}
+
+/// Collects what a render needs. Clips that are still being stretched play in
+/// their rough version, so call this once [`Pool::loading`] is 0.
+pub fn prepare(p: &Project, pool: &mut Pool, o: &Render) -> Job {
     let mut p = p.clone();
     if let Some(only) = &o.only {
         for t in &mut p.tracks {
@@ -51,50 +62,66 @@ pub fn render(p: &Project, pool: &mut Pool, o: &Render, mut progress: impl FnMut
         (m.effects, m.gain_db, m.pan, m.width) = (vec![], 0.0, 0.0, 1.0);
         m.lanes.clear();
     }
-    // The clean versions of stretched clips have to be ready first.
-    Builder::default().build(&p, pool, true);
-    pool.wait();
-    let (mut g, missing) = Builder::default().build(&p, pool, true);
+    let (graph, missing) = Builder::default().build(&p, pool, true);
     let rate = pool.rate;
     let (from, to) = o.range.unwrap_or((Time::ZERO, p.end()));
     let (from, to) = (from.samples(rate), to.samples(rate));
-    let ring = if o.tail { (mix_tail(&p) * rate as f32) as i64 } else { 0 };
-    let n = (to - from + ring).max(0) as usize;
-    let skip = g.latency() as usize;
-    let (mut l, mut r) = (Vec::with_capacity(n + skip + BLOCK), Vec::with_capacity(n + skip + BLOCK));
-    let mut buf = [[0.0; BLOCK]; 2];
-    let mut pos = from;
-    let mut count = 0usize;
-    while l.len() < n + skip {
-        g.run(pos, BLOCK, &mut buf);
-        l.extend_from_slice(&buf[0]);
-        r.extend_from_slice(&buf[1]);
-        pos += BLOCK as i64;
-        count += 1;
-        if count.is_multiple_of(512) && !progress(l.len() as f32 / (n + skip) as f32 * if o.target.is_some() { 0.8 } else { 0.95 }) {
-            return None;
+    let ring = if o.tail { (mix_tail(&p) * rate as f32) as usize } else { 0 };
+    Job { graph, from, len: (to - from).max(0) as usize, ring, target: o.target, missing }
+}
+
+/// Renders a project, waiting for its sounds first.
+pub fn render(p: &Project, pool: &mut Pool, o: &Render, progress: impl FnMut(f32) -> bool) -> Option<Rendered> {
+    // Asking for a graph starts any stretching that is needed.
+    prepare(p, pool, o);
+    pool.wait();
+    prepare(p, pool, o).run(progress)
+}
+
+impl Job {
+    pub fn rate(&self) -> u32 {
+        self.graph.rate
+    }
+
+    /// `progress` gets a share from 0 to 1, and stops the work by returning false.
+    pub fn run(mut self, mut progress: impl FnMut(f32) -> bool) -> Option<Rendered> {
+        let rate = self.graph.rate;
+        let n = self.len + self.ring;
+        let skip = self.graph.latency() as usize;
+        let (mut l, mut r) = (Vec::with_capacity(n + skip + BLOCK), Vec::with_capacity(n + skip + BLOCK));
+        let mut buf = [[0.0; BLOCK]; 2];
+        let mut pos = self.from;
+        let mut count = 0usize;
+        while l.len() < n + skip {
+            self.graph.run(pos, BLOCK, &mut buf);
+            l.extend_from_slice(&buf[0]);
+            r.extend_from_slice(&buf[1]);
+            pos += BLOCK as i64;
+            count += 1;
+            if count.is_multiple_of(512) && !progress(l.len() as f32 / (n + skip) as f32 * if self.target.is_some() { 0.8 } else { 0.95 }) {
+                return None;
+            }
         }
+        for ch in [&mut l, &mut r] {
+            ch.drain(..skip);
+            ch.truncate(n);
+        }
+        // The ring-out ends where it can no longer be heard.
+        if self.ring > 0 {
+            let last = l.iter().zip(&r).rposition(|(a, b)| a.abs().max(b.abs()) > 1e-4).map_or(self.len, |i| (i + 1).max(self.len));
+            l.truncate(last);
+            r.truncate(last);
+        }
+        let mut loud = loudness::measure(&l, &r, rate);
+        if let (Some((lufs, ceiling)), Some(m)) = (self.target, loud)
+            && m.integrated.is_finite()
+        {
+            fit(&mut l, &mut r, rate, m, lufs, ceiling);
+            loud = loudness::measure(&l, &r, rate);
+        }
+        progress(1.0);
+        Some(Rendered { l, r, rate, loudness: loud, missing: self.missing })
     }
-    for ch in [&mut l, &mut r] {
-        ch.drain(..skip);
-        ch.truncate(n);
-    }
-    // The ring-out ends where it can no longer be heard.
-    if ring > 0 {
-        let end = (to - from) as usize;
-        let last = l.iter().zip(&r).rposition(|(a, b)| a.abs().max(b.abs()) > 1e-4).map_or(end, |i| (i + 1).max(end));
-        l.truncate(last);
-        r.truncate(last);
-    }
-    let mut loud = loudness::measure(&l, &r, rate);
-    if let (Some((lufs, ceiling)), Some(m)) = (o.target, loud)
-        && m.integrated.is_finite()
-    {
-        fit(&mut l, &mut r, rate, m, lufs, ceiling);
-        loud = loudness::measure(&l, &r, rate);
-    }
-    progress(1.0);
-    Some(Rendered { l, r, rate, loudness: loud, missing })
 }
 
 /// Reaches a loudness without passing a peak. Limiting makes things quieter,

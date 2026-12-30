@@ -409,8 +409,8 @@ pub fn make(p: &Recipe, rate: u32) -> Stereo {
     let edge = ((rate * 0.004) as usize).min(n / 4).max(1);
     let head = if p.peak < 0.02 { 8 } else { edge };
     for ch in [&mut m.l, &mut m.r] {
-        for i in 0..head.min(n) {
-            ch[i] *= i as f32 / head as f32;
+        for (i, v) in ch.iter_mut().enumerate().take(head) {
+            *v *= i as f32 / head as f32;
         }
         for i in 0..edge {
             ch[n - 1 - i] *= i as f32 / edge as f32;

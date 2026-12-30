@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Foleybench
+GenericName=Audio Editor
+Comment=Put sound to motion graphics
+Exec=foleybench %F
+Icon=foleybench
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;
+Keywords=sound;effects;video;mix;motion;foley;
+MimeType=application/x-foleybench;
+StartupWMClass=foleybench

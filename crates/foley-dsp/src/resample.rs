@@ -57,7 +57,7 @@ pub fn resample(x: &[f32], ratio: f64) -> Vec<f32> {
                 let s = &x[first as usize..][..taps];
                 // Eight sums side by side, which the compiler turns into one fast one.
                 let mut acc = [0f32; 8];
-                for ((s, a), b) in s.chunks_exact(8).zip(a.chunks_exact(8)).zip(b.chunks_exact(8)) {
+                for ((s, a), b) in s.as_chunks::<8>().0.iter().zip(a.as_chunks::<8>().0).zip(b.as_chunks::<8>().0) {
                     for j in 0..8 {
                         acc[j] += s[j] * (a[j] + (b[j] - a[j]) * f);
                     }
