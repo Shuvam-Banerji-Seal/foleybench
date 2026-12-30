@@ -277,6 +277,21 @@ fn every_tool_changes_what_it_should() {
 }
 
 #[test]
+fn shifted_keys_arrive_under_another_name() {
+    let mut d = Desk::new();
+    let id = d.clips()[0].id;
+    d.s().sel = vec![id];
+    d.s().cursor = secs(3.0);
+    let peak = |d: &mut Desk| {
+        let c = d.s().project().clip(id).unwrap().clone();
+        d.s().clip_peak(&c).unwrap()
+    };
+    // Shift+[ on most keyboards.
+    d.key(Modifiers::SHIFT, Key::OpenCurlyBracket);
+    assert!(near(peak(&mut d), 3.0), "{}", peak(&mut d).secs());
+}
+
+#[test]
 fn buttons_and_the_palette_do_things() {
     let mut d = Desk::new();
     d.0.get_by_label("Mute Track 1").click();

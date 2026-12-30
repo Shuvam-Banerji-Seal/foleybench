@@ -185,6 +185,20 @@ pub fn parse(text: &str) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(m, key?))
 }
 
+/// What a key is called while Shift is held: Shift+[ arrives as {.
+fn with_shift(k: Key) -> Option<Key> {
+    Some(match k {
+        Key::OpenBracket => Key::OpenCurlyBracket,
+        Key::CloseBracket => Key::CloseCurlyBracket,
+        Key::Slash => Key::Questionmark,
+        Key::Semicolon => Key::Colon,
+        Key::Backslash => Key::Pipe,
+        Key::Equals => Key::Plus,
+        Key::Num1 => Key::Exclamationmark,
+        _ => return None,
+    })
+}
+
 /// How a shortcut is written for people.
 pub fn show(k: &KeyboardShortcut) -> String {
     let mut s = String::new();
@@ -240,7 +254,8 @@ impl Keys {
         ctx.input_mut(|i| {
             for (k, a) in &self.0 {
                 let exact = i.modifiers.shift == k.modifiers.shift && i.modifiers.alt == k.modifiers.alt;
-                if exact && i.consume_shortcut(k) {
+                let other = with_shift(k.logical_key).filter(|_| k.modifiers.shift).map(|key| KeyboardShortcut::new(k.modifiers, key));
+                if exact && (i.consume_shortcut(k) || other.is_some_and(|o| i.consume_shortcut(&o))) {
                     out.push(*a);
                 }
             }
