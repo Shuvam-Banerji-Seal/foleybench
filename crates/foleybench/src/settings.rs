@@ -58,6 +58,8 @@ pub struct Settings {
     pub wave_db: bool,
     pub wave_tint: bool,
     pub device: Option<String>,
+    /// The microphone, or the system's default.
+    pub input: Option<String>,
     pub volume: f32,
     /// Extra delay per output, in milliseconds, found by measuring.
     pub delay: BTreeMap<String, f32>,
@@ -94,6 +96,7 @@ impl Default for Settings {
             wave_db: false,
             wave_tint: true,
             device: None,
+            input: None,
             volume: 1.0,
             delay: BTreeMap::new(),
             folders: vec![],

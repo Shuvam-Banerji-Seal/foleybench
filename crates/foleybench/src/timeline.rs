@@ -470,7 +470,21 @@ pub fn show(ui: &mut Ui, s: &mut Session, t: &Theme) {
         }
         pt.hline(area.x_range(), r.top + r.h - 0.5, Stroke::new(1.0, t.line));
     }
-    if p.clips().next().is_none() && p.video.is_none() {
+    if let Some(k) = &s.take
+        && let Some(r) = rows.iter().find(|r| r.id == k.track && r.lane.is_none())
+    {
+        let (a, b) = (s.view.x(k.from), s.view.x(s.cursor).max(s.view.x(k.from) + 2.0));
+        let q = Rect::from_min_max(pos2(a, r.top + 1.0), pos2(b, r.top + r.h - 2.0));
+        pt.rect(q, 4, t.bad.gamma_multiply(0.22), Stroke::new(1.2, t.bad), StrokeKind::Inside);
+        // The newest level is at the playhead.
+        for (i, v) in k.wave.iter().rev().enumerate() {
+            let x = b - (i as f64 * 0.01 * s.view.pps) as f32;
+            if x < a {
+                break;
+            }
+            pt.vline(x, q.center().y - v * q.height() * 0.45..=q.center().y + v * q.height() * 0.45, Stroke::new(1.0, t.bad));
+        }
+    } else if p.clips().next().is_none() && p.video.is_none() {
         empty(&pt, t, area);
     }
 

@@ -12,6 +12,7 @@ use foley_dsp::analysis::{self, Peaks};
 use foley_engine::{
     Builder, Controls, Missing, Player, Render,
     device::{self, Output},
+    input::{self, Recorder, Times},
     loudness::{self, Loudness},
     player, prepare,
 };
@@ -104,6 +105,21 @@ struct Audition {
     waiting: bool,
 }
 
+/// A recording that is running.
+pub struct Take {
+    mic: Recorder,
+    data: Vec<f32>,
+    pub track: Id,
+    /// Where it was started. Anything earlier is not kept.
+    pub from: Time,
+    /// Which second of the project was heard when.
+    heard: Times,
+    noted: Option<Instant>,
+    pub peak: f32,
+    /// The level every hundredth of a second, for drawing.
+    pub wave: Vec<f32>,
+}
+
 /// Something to finish before a project may be closed.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum After {
@@ -157,6 +173,10 @@ pub struct Session {
     ctl: Controls,
     player: Arc<Mutex<Player>>,
     pub output: Option<Output>,
+    pub take: Option<Take>,
+    /// The output being measured, and the answer once it is there.
+    measuring: Option<(String, Receiver<Result<f32, String>>)>,
+    pub inputs: Vec<device::Info>,
     pub devices: Vec<device::Info>,
     retry_at: Option<Instant>,
     built: Option<Arc<Project>>,
@@ -217,6 +237,9 @@ impl Session {
             ctl,
             player: Arc::new(Mutex::new(player)),
             output: None,
+            take: None,
+            measuring: None,
+            inputs: vec![],
             devices: vec![],
             retry_at: None,
             built: None,
@@ -254,6 +277,7 @@ impl Session {
         }
         self.output = None;
         self.devices = device::outputs();
+        self.inputs = input::inputs();
         let want = self.settings.device.clone();
         let first = Output::open(want.as_deref(), self.player.clone(), RATE, None);
         match (first, want) {
@@ -279,11 +303,133 @@ impl Session {
         self.settings.save();
         self.audition = None;
         self.open_output();
+        if let Some(o) = self.output.as_ref().map(|o| o.info.clone())
+            && o.bluetooth
+            && !self.settings.delay.contains_key(&o.id)
+        {
+            self.toast("Bluetooth speakers are often late. Choose \"Measure its delay\" in this menu to keep picture and sound together.");
+        }
     }
 
     pub fn set_volume(&mut self, v: f32) {
         self.settings.volume = v.clamp(0.0, 1.0);
         self.ctl.volume(loud(self.settings.volume));
+    }
+
+    /// Finds out how late the speaker in use really is, with the microphone.
+    fn measure_delay(&mut self) {
+        let Some(o) = self.output.as_ref().map(|o| o.info.clone()) else {
+            return self.toast("There is no sound output.");
+        };
+        if self.measuring.is_some() {
+            return;
+        }
+        self.stop();
+        self.audition = None;
+        let (tx, rx) = channel();
+        let (id, mic, wake) = (o.id.clone(), self.settings.input.clone(), self.wake.clone());
+        let volume = loud(self.settings.volume);
+        std::thread::spawn(move || {
+            let _ = tx.send(input::measure_delay(Some(&id), mic.as_deref(), volume, RATE).map_err(|e| e.to_string()));
+            wake();
+        });
+        self.measuring = Some((o.id, rx));
+        self.toast(format!("Listening to {} for five seconds. Please be quiet.", o.name));
+    }
+    pub fn is_measuring(&self) -> bool {
+        self.measuring.is_some()
+    }
+
+    fn poll_measuring(&mut self) {
+        let Some((id, rx)) = &self.measuring else { return };
+        let Ok(got) = rx.try_recv() else { return };
+        let id = id.clone();
+        self.measuring = None;
+        match got {
+            Ok(ms) => {
+                self.settings.delay.insert(id, ms);
+                self.settings.save();
+                let frames = ms as f64 / 1000.0 * self.project().fps.fps();
+                self.toast(format!(
+                    "The sound arrives {ms:.0} ms later than the system says ({frames:.1} frames). The picture now waits for it."
+                ));
+            }
+            Err(e) => self.complain(e),
+        }
+    }
+
+    // ---- Recording --------------------------------------------------------
+
+    fn record(&mut self) {
+        if self.take.is_some() {
+            return self.finish_take();
+        }
+        if !self.project().track(self.track).is_some_and(|t| t.kind == TrackKind::Audio) {
+            return self.toast("Select an audio track to record onto.");
+        }
+        let mic = match Recorder::open(self.settings.input.as_deref(), RATE) {
+            Ok(m) => m,
+            Err(e) => return self.complain(e.to_string()),
+        };
+        self.take = Some(Take {
+            mic,
+            data: vec![],
+            track: self.track,
+            from: self.cursor,
+            heard: Times::default(),
+            noted: None,
+            peak: 0.0,
+            wave: vec![],
+        });
+        // A loop would record over itself.
+        self.ctl.set_loop(None);
+        self.speed = 1.0;
+        self.play_from(self.cursor);
+    }
+
+    fn poll_take(&mut self) {
+        let last = self.ctl.last;
+        let Some(t) = &mut self.take else { return };
+        t.mic.take(&mut t.data);
+        t.peak = t.mic.take_peak().max(t.peak * 0.9);
+        let step = RATE as usize / 100 * t.mic.channels;
+        while (t.wave.len() + 1) * step <= t.data.len() {
+            let part = &t.data[t.wave.len() * step..][..step];
+            t.wave.push(part.iter().fold(0.0, |m, v| m.max(v.abs())));
+        }
+        if let Some(r) = last.filter(|r| r.playing && r.speed == 1.0 && t.noted != Some(r.at)) {
+            t.heard.add(r.at, r.pos as f64 / RATE as f64);
+            t.noted = Some(r.at);
+        }
+    }
+
+    /// Puts the recording where it was played along with, corrected for the
+    /// delay of speaker and microphone.
+    pub fn finish_take(&mut self) {
+        self.poll_take();
+        let Some(mut t) = self.take.take() else { return };
+        self.stop();
+        self.dirty = true;
+        self.cursor = t.from;
+        // When second zero of the project was heard, and when the first sample was recorded.
+        let (Some(zero), Some(first)) = (t.heard.zero(), t.mic.first()) else {
+            return self.complain("Nothing was recorded.");
+        };
+        let since = if first > zero { (first - zero).as_secs_f64() } else { -(zero - first).as_secs_f64() };
+        let start = Time::from_secs(since) - self.extra_delay();
+        let ch = t.mic.channels;
+        // Whatever was heard before the starting point is cut off.
+        let skip = (t.from - start).samples(RATE).max(0) as usize;
+        let side = |c: usize| t.data.iter().skip(skip * ch + c.min(ch - 1)).step_by(ch).copied().collect::<Vec<f32>>();
+        let (l, r) = (side(0), side(1));
+        if l.len() < RATE as usize / 20 {
+            return self.toast("The recording was too short to keep.");
+        }
+        if t.mic.lost() > 0 {
+            self.complain("The computer was too busy for a moment, so parts of the recording are missing.");
+        }
+        let name = self.project().track(t.track).map(|t| format!("{} take", t.name)).unwrap_or("Take".into());
+        self.keep_sound(&name, l, r, Place::Track { track: t.track, at: start.max(t.from), peak: false });
     }
 
     /// Extra delay of the output in use, as measured.
@@ -320,6 +466,8 @@ impl Session {
         self.poll_video();
         self.poll_mix();
         self.poll_audition();
+        self.poll_take();
+        self.poll_measuring();
         if self.output.as_ref().is_some_and(|o| o.is_lost()) {
             let name = self.output.as_ref().map(|o| o.info.name.clone()).unwrap_or_default();
             self.output = None;
@@ -345,6 +493,7 @@ impl Session {
     /// Whether something is moving, so the window should keep drawing.
     pub fn busy(&self) -> bool {
         self.playing
+            || self.measuring.is_some()
             || self.mix_job.is_some()
             || self.pool.loading() > 0
             || self.audition.as_ref().is_some_and(|a| a.waiting || a.ctl.last.is_some_and(|r| r.playing))
@@ -400,7 +549,7 @@ impl Session {
                     let back = self.began;
                     self.stop();
                     self.cursor = back;
-                } else if self.cursor > self.project().end() + Time::from_secs(2.0) && !self.project().looping {
+                } else if self.cursor > self.project().end() + Time::from_secs(2.0) && !self.project().looping && self.take.is_none() {
                     self.stop();
                 }
             }
@@ -461,6 +610,9 @@ impl Session {
     }
 
     pub fn toggle(&mut self) {
+        if self.take.is_some() {
+            return self.finish_take();
+        }
         if self.playing {
             self.stop();
             if self.settings.back_to_start {
@@ -1425,6 +1577,8 @@ impl Session {
                     self.go_to(t);
                 }
             }
+            Record => self.record(),
+            MeasureDelay => self.measure_delay(),
             ShuttleBack => self.shuttle(-1.0),
             ShuttleOn => self.shuttle(1.0),
             ShuttleStop => self.stop(),

@@ -119,6 +119,8 @@ actions! {
     TenRight "Ten frames forward" "Play" "Shift+Right" "Shift+PageDown" "Shift+Right";
     PrevEdit "Previous edit or marker" "Play" "Ctrl+Left" "J" "Up";
     NextEdit "Next edit or marker" "Play" "Ctrl+Right" "K" "Down";
+    Record "Record onto the track" "Play" "F9" "=" "=";
+    MeasureDelay "Measure the delay of the speaker" "Play" "" "=" "=";
     ShuttleBack "Play backwards, faster each time" "Play" "J" "" "J";
     ShuttleStop "Stop" "Play" "" "" "K";
     ShuttleOn "Play forwards, faster each time" "Play" "L" "" "L";

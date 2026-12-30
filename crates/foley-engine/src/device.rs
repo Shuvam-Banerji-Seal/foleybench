@@ -21,19 +21,33 @@ pub struct Info {
 pub enum DeviceError {
     #[error("No sound output was found")]
     None,
+    #[error("No microphone was found")]
+    NoInput,
+    #[error(
+        "The microphone could not hear the test sounds clearly. Turn the speaker up a little, move the microphone closer, and try again"
+    )]
+    NotHeard,
+    #[error("The delay of this speaker kept changing while it was measured. Try again in a moment")]
+    Unsteady,
     #[error("The sound output \"{0}\" is not there any more")]
     Gone(String),
     #[error("The sound output could not be opened: {0}")]
     Open(String),
 }
 
-fn host() -> cpal::Host {
+pub(crate) fn host() -> cpal::Host {
     cpal::host_from_id(HostId::PipeWire).unwrap_or_else(|_| cpal::default_host())
 }
 
-fn info(d: &cpal::Device) -> Option<Info> {
+pub(crate) fn info(d: &cpal::Device) -> Option<Info> {
     let (id, about) = (d.id().ok()?, d.description().ok()?);
     Some(Info { id: id.id().to_string(), name: about.name().to_string(), bluetooth: about.interface_type() == InterfaceType::Bluetooth })
+}
+
+/// The device with an id.
+pub(crate) fn find(list: Result<impl Iterator<Item = cpal::Device>, cpal::Error>, id: &str) -> Result<cpal::Device, DeviceError> {
+    let mut list = list.map_err(|e| DeviceError::Open(e.to_string()))?;
+    list.find(|d| d.id().is_ok_and(|i| i.id() == id)).ok_or_else(|| DeviceError::Gone(id.into()))
 }
 
 /// Outputs a person would recognise, without the plumbing in between.

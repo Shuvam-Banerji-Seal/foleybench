@@ -6,6 +6,7 @@
 mod build;
 pub mod device;
 mod graph;
+pub mod input;
 pub mod loudness;
 mod player;
 mod render;

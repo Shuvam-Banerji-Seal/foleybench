@@ -320,6 +320,17 @@ fn bar(ui: &mut Ui, s: &mut Session, t: &Theme) {
         if icon(ui, t, ph::REPEAT, &s.keys.hint(LoopToggle), s.project().looping).clicked() {
             s.run(LoopToggle);
         }
+        let on = s.take.is_some();
+        if icon(ui, t, ph::RECORD, &s.keys.hint(Record), on).clicked() {
+            s.run(Record);
+        }
+        if let Some(k) = &s.take {
+            // The level of the microphone, red when it is too loud.
+            let (r, _) = ui.allocate_exact_size(vec2(46.0, 8.0), Sense::hover());
+            ui.painter().rect_filled(r, 2, t.deep);
+            let w = widgets::db_unit(foley_core::gain_to_db(k.peak)) * r.width();
+            ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(w, r.height())), 2, if k.peak > 0.98 { t.bad } else { t.good });
+        }
         ui.add_space(8.0);
         let (r, q) = ui.allocate_exact_size(vec2(132.0, 26.0), Sense::click());
         ui.painter().rect_filled(r, 5, t.deep);
@@ -398,6 +409,32 @@ fn output(ui: &mut Ui, s: &mut Session, t: &Theme, wide: bool) {
                 ui.close();
             }
         }
+        ui.separator();
+        if let Some(o) = s.output.as_ref().map(|o| o.info.clone()) {
+            let known = s.settings.delay.get(&o.id).copied();
+            let text = known.map_or("Measure its delay with the microphone".into(), |ms| format!("Measure its delay again ({ms:.0} ms)"));
+            let b = ui.add_enabled(!s.is_measuring(), egui::Button::new(text));
+            if b.on_hover_text(
+                "Plays five short chirps and listens for them, so that picture and sound stay together. The recording is not kept.",
+            )
+            .clicked()
+            {
+                s.run(Action::MeasureDelay);
+                ui.close();
+            }
+        }
+        ui.menu_button(format!("{} Microphone", ph::MICROPHONE), |ui| {
+            if ui.selectable_label(s.settings.input.is_none(), "Same as the system").clicked() {
+                s.settings.input = None;
+                ui.close();
+            }
+            for d in s.inputs.clone() {
+                if ui.selectable_label(s.settings.input.as_deref() == Some(&d.id), &d.name).clicked() {
+                    s.settings.input = Some(d.id.clone());
+                    ui.close();
+                }
+            }
+        });
         ui.separator();
         if ui.button("Look again").clicked() {
             s.open_output();

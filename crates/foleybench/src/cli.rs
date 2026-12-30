@@ -33,6 +33,8 @@ Foleybench puts sound to motion graphics.
   foleybench demo FOLDER                 write a sample project
   foleybench outputs                     list sound outputs
   foleybench play FILE [--output ID] [--volume PERCENT]
+  foleybench delay [--output ID] [--volume PERCENT]
+                                         measure how late a speaker is, with the microphone
   foleybench --version | --help
 ";
 
@@ -82,7 +84,7 @@ pub fn run() -> ExitCode {
             say!("foleybench {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "convert" | "keys" | "demo" | "outputs" | "play")) => {
+        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "convert" | "keys" | "demo" | "delay" | "outputs" | "play")) => {
             let c = c.to_string();
             a.remove(0);
             command(&c, Args(a))
@@ -313,6 +315,14 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
             let file = dir.join("Logo reveal.foley");
             save(s.project(), &file).map_err(|e| e.to_string())?;
             say!("{}", file.display());
+            Ok(())
+        }
+        "delay" => {
+            let id = a.value("--output")?;
+            let v = a.number("--volume")?.unwrap_or(100.0) as f32 / 100.0;
+            a.end(0)?;
+            let ms = foley_engine::input::measure_delay(id.as_deref(), None, v.clamp(0.0, 1.0).powi(3), RATE).map_err(|e| e.to_string())?;
+            say!("The sound arrives {ms:.1} ms later than the system says");
             Ok(())
         }
         "play" => {
