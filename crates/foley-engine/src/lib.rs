@@ -13,4 +13,4 @@ mod render;
 pub use build::{Builder, Missing};
 pub use graph::{Graph, Meter};
 pub use player::{Controls, Player, Report, player};
-pub use render::{Job, Render, Rendered, prepare, render};
+pub use render::{Job, Render, Rendered, prepare, prepare_clip, render};

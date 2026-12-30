@@ -283,7 +283,7 @@ fn menus(ui: &mut Ui, s: &mut Session) {
             &[Normalize, MatchLoudness, GainUp, GainDown, LineKey, ClearLine, MuteClip],
             &[Reverse, Loop, KeepPitch, ResetSpeed, Variation, Similar],
             &[RemoveSilence, SplitHits, Duck, PeakToPlayhead, ToPlayhead],
-            &[Group, Ungroup, CopyEffects, PasteEffects],
+            &[Group, Ungroup, Bounce, Merge, CopyEffects, PasteEffects],
         ],
     );
     add("Track", &[&[AddTrack, AddBus, DuplicateTrack, DeleteTrack], &[MuteTrack, SoloTrack, ShowLanes, CloseGaps]]);

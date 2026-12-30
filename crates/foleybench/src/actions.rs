@@ -92,6 +92,8 @@ actions! {
     CloseGaps "Close all gaps on the track" "Clip" "" "=" "=";
     RemoveSilence "Remove silence" "Clip" "" "=" "=";
     SplitHits "Split at every hit" "Clip" "" "=" "=";
+    Bounce "Render into a new file" "Clip" "Ctrl+B" "=" "=";
+    Merge "Merge into one clip" "Clip" "Ctrl+J" "=" "=";
     CopyEffects "Copy effects" "Clip" "Ctrl+Alt+C" "=" "=";
     PasteEffects "Paste effects" "Clip" "Ctrl+Alt+V" "=" "=";
     Duck "Duck under the selected clips" "Clip" "" "=" "=";

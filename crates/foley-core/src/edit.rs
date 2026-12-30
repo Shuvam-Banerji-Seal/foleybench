@@ -298,9 +298,8 @@ impl Project {
         c.start += dt;
         c.len -= dt;
         c.offset += dt.scale(c.speed);
-        if c.looped && c.offset < Time::ZERO {
-            c.offset = Time::ZERO;
-        }
+        // Rounding can end a hair before the source begins, and a loop may ask for more.
+        c.offset = c.offset.max(Time::ZERO);
         // The line belongs to the sound, so it stays where it was.
         c.volume.shift(-dt);
         fit_fades(c);

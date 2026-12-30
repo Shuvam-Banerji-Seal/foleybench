@@ -70,6 +70,19 @@ pub fn prepare(p: &Project, pool: &mut Pool, o: &Render) -> Job {
     Job { graph, from, len: (to - from).max(0) as usize, ring, target: o.target, missing }
 }
 
+/// A render of one clip by itself, with its effects, speed and pitch, but
+/// without its level, fades and volume line. Those stay editable.
+pub fn prepare_clip(p: &Project, pool: &mut Pool, clip: Id) -> Option<Job> {
+    let mut c = p.clip(clip)?.clone();
+    let mut q = Project { media: p.media.clone(), rate: p.rate, tempo: p.tempo, ..Project::default() };
+    (c.start, c.gain_db, c.pan, c.mute) = (Time::ZERO, 0.0, 0.0, false);
+    (c.fade_in, c.fade_out) = Default::default();
+    c.volume.keys.clear();
+    let t = q.tracks[0].id;
+    q.with_track(t, |t| t.clips.push(Arc::new(c)));
+    Some(prepare(&q, pool, &Render::default()))
+}
+
 /// Renders a project, waiting for its sounds first.
 pub fn render(p: &Project, pool: &mut Pool, o: &Render, progress: impl FnMut(f32) -> bool) -> Option<Rendered> {
     // Asking for a graph starts any stretching that is needed.

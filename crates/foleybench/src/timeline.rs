@@ -1675,7 +1675,9 @@ fn menu(s: &mut Session, resp: &Response, t: &Theme) {
                 });
             });
             ui.separator();
-            [Cut, Copy, CopyEffects, PasteEffects, Group, Ungroup, Delete, RippleDelete].into_iter().for_each(|a| item(ui, s, a));
+            [Bounce, Merge, Cut, Copy, CopyEffects, PasteEffects, Group, Ungroup, Delete, RippleDelete]
+                .into_iter()
+                .for_each(|a| item(ui, s, a));
         } else {
             item(ui, s, Import);
             item(ui, s, Paste);

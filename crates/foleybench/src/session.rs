@@ -556,6 +556,16 @@ impl Session {
     }
 
     pub fn open(&mut self, path: &Path) {
+        if path.extension().is_some_and(|e| e == "otio") {
+            let got = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| foley_link::from_otio(&t));
+            return match got {
+                Ok(p) => {
+                    self.replace(p);
+                    self.toast("Opened. Save it as a Foleybench project to keep your changes.");
+                }
+                Err(e) => self.complain(e),
+            };
+        }
         match foley_core::load(path) {
             Ok(p) => {
                 self.replace(p);
@@ -616,7 +626,7 @@ impl Session {
         match a {
             After::New => self.replace(Project::default()),
             After::Open => {
-                self.pick(|d| d.set_title("Open project").add_filter("Foleybench project", &["foley"]).pick_file().map(Picked::Open))
+                self.pick(|d| d.set_title("Open project").add_filter("Projects", &["foley", "otio"]).pick_file().map(Picked::Open))
             }
             After::OpenRecent(i) => {
                 if let Some(p) = self.settings.recent.get(i).cloned() {
@@ -661,7 +671,7 @@ impl Session {
     pub fn recoverable() -> Option<(PathBuf, Option<PathBuf>)> {
         let dir = state_dir().join("autosave");
         let list = std::fs::read_dir(dir).ok()?;
-        list.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "foley")).find_map(|p| {
+        list.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "foley" || e == "otio")).find_map(|p| {
             let pid = p.file_stem()?.to_str()?.to_string();
             if Path::new("/proc").join(&pid).exists() {
                 return None;
@@ -1332,6 +1342,8 @@ impl Session {
                 });
                 self.toast(format!("{n} cuts"));
             }
+            Bounce => self.bounce(),
+            Merge => self.merge(),
             CopyEffects => {
                 self.effects = self.project().rack(self.rack()).cloned().unwrap_or_default();
                 self.toast(format!("Copied {} effects", self.effects.len()));
@@ -1660,6 +1672,104 @@ impl Session {
         self.toast(format!("Lowered {} clips by {} dB. Drag the points to adjust.", long.len(), -depth));
     }
 
+    /// Writes sound into a new file beside the project, and lists it as media.
+    fn new_file(&mut self, dir: &Path, name: &str, l: Vec<f32>, r: Vec<f32>) -> Result<(PathBuf, Media), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).take(80).collect();
+        let file = (1..).map(|n| dir.join(format!("{name} {n}.wav"))).find(|p| !p.exists()).unwrap_or_default();
+        // Full precision, so that nothing is lost by rendering twice.
+        let q = foley_media::Quality { bits: 32, ..Default::default() };
+        foley_media::write(&file, &l, &r, RATE, foley_media::Format::Wav, q).map_err(|e| e.to_string())?;
+        let len = Time::from_samples(l.len() as i64, RATE);
+        let hash = foley_media::file_hash(&file).unwrap_or_default();
+        self.pool.put(&file, Arc::new(Source::new(Pcm { rate: RATE, l, r: Some(r) }, RATE, 2)));
+        Ok((file.clone(), Media { path: file, name, len, channels: 2, rate: RATE, hash, credit: String::new() }))
+    }
+
+    fn sound_dir(&self) -> PathBuf {
+        self.path.as_ref().and_then(|p| p.parent()).map_or(data_dir().join("made"), |d| d.join("sounds"))
+    }
+
+    /// Replaces clips by files that already contain their effects, speed and
+    /// pitch. Undo brings the originals back.
+    fn bounce(&mut self) {
+        if !self.need(1) {
+            return;
+        }
+        let (dir, p) = (self.sound_dir(), self.project().clone());
+        let mut done = vec![];
+        for id in self.sel.clone() {
+            match self.render_clip(&p, id, &dir) {
+                Ok(m) => done.push((id, m)),
+                Err(e) => return self.complain(e),
+            }
+        }
+        self.history.edit("Render clips", |p| done.into_iter().for_each(|(id, m)| use_file(p, id, m)));
+        self.dirty = true;
+        self.toast("Rendered. Undo brings the original back.");
+    }
+
+    fn render_clip(&mut self, p: &Project, id: Id, dir: &Path) -> Result<Media, String> {
+        // Asking once starts any stretching, which then has to finish.
+        let _ = foley_engine::prepare_clip(p, &mut self.pool, id);
+        self.pool.wait();
+        let job = foley_engine::prepare_clip(p, &mut self.pool, id).ok_or("The clip is gone")?;
+        if let Some(m) = job.missing.first() {
+            return Err(format!("{} is missing", m.0.display()));
+        }
+        let r = job.run(|_| true).ok_or("Stopped")?;
+        let name = p.clip(id).map(|c| c.name.clone()).unwrap_or_default();
+        Ok(self.new_file(dir, &name, r.l, r.r)?.1)
+    }
+
+    /// Mixes the selected clips into one, as they sound now without the
+    /// effects of their tracks.
+    fn merge(&mut self) {
+        if !self.need(2) {
+            return;
+        }
+        let (sel, mut p) = (self.sel.clone(), (**self.project()).clone());
+        let Some((a, b)) = p.span(&sel) else { return };
+        for t in &mut p.tracks {
+            let t = Arc::make_mut(t);
+            t.clips.retain(|c| sel.contains(&c.id));
+            (t.effects, t.lanes, t.sends) = Default::default();
+            (t.gain_db, t.pan, t.width, t.mute, t.solo, t.output) = (0.0, 0.0, 1.0, false, false, MASTER);
+        }
+        let o = Render { range: Some((a, b)), skip_master: true, ..Render::default() };
+        let Some(r) = foley_engine::render(&p, &mut self.pool, &o, |_| true) else { return };
+        let name = p.clip(sel[0]).map(|c| c.name.clone()).unwrap_or_default();
+        let dir = self.sound_dir();
+        match self.new_file(&dir, &format!("{name} merged"), r.l, r.r) {
+            Ok((_, m)) => {
+                let new = self.history.edit("Merge clips", |p| {
+                    let track = p.find(sel[0]).map(|(t, _)| p.tracks[t].id)?;
+                    p.delete(&sel);
+                    let m = p.add_media(m);
+                    p.place(track, m, a)
+                });
+                self.sel = new.into_iter().collect();
+                self.dirty = true;
+            }
+            Err(e) => self.complain(e),
+        }
+    }
+
+    /// A copy of the project in which every clip simply plays a file, as other
+    /// apps need it. New files go into `dir`.
+    pub fn flatten(&mut self, dir: &Path) -> Result<Project, String> {
+        let p = self.project().clone();
+        let mut out = (*p).clone();
+        for (_, c) in p.clips().filter(|(_, c)| !c.mute) {
+            let plain = c.speed == 1.0 && c.pitch == 0.0 && !c.reverse && !c.looped && c.effects.iter().all(|e| !e.on);
+            if !plain {
+                let m = self.render_clip(&p, c.id, dir)?;
+                use_file(&mut out, c.id, m);
+            }
+        }
+        Ok(out)
+    }
+
     fn swap_similar(&mut self) {
         if !self.need(1) {
             return;
@@ -1680,6 +1790,19 @@ impl Session {
 /// Half way on the slider sounds about half as loud, as in system volume controls.
 fn loud(slider: f32) -> f32 {
     slider.clamp(0.0, 1.0).powi(3)
+}
+
+/// Lets a clip play a file from its beginning, without any processing.
+fn use_file(p: &mut Project, id: Id, m: Media) {
+    let len = m.len;
+    let m = p.add_media(m);
+    p.each_clip(&[id], |c| {
+        (c.media, c.offset, c.speed, c.pitch) = (m, Time::ZERO, 1.0, 0.0);
+        (c.keep_pitch, c.reverse, c.looped) = (false, false, false);
+        c.effects.clear();
+        // Room for reverb and echoes that go on after the old end.
+        c.len = len;
+    });
 }
 
 fn first_audio(p: &mut Project) -> Id {

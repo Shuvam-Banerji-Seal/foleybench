@@ -14,6 +14,10 @@ use foley_engine::{
     loudness::{Loudness, TARGETS},
     prepare,
 };
+use foley_link::{
+    Kind,
+    keys::{Form, analyse},
+};
 use foley_media::{Format, Quality};
 use std::{
     path::PathBuf,
@@ -29,6 +33,8 @@ enum What {
     Mix,
     Video,
     Stems,
+    App,
+    Keys,
 }
 
 /// Where the files went, how loud the last one is, and how many there are.
@@ -42,6 +48,12 @@ struct Running {
 
 pub struct Dialogs {
     what: What,
+    kind: Kind,
+    form: Form,
+    /// How slowly keyframe values fall after a peak.
+    fall: f32,
+    /// Keyframes from the selected track instead of the whole mix.
+    of_track: bool,
     part: bool,
     tail: bool,
     to: Option<PathBuf>,
@@ -58,6 +70,10 @@ impl Default for Dialogs {
     fn default() -> Self {
         Dialogs {
             what: What::Mix,
+            kind: Kind::AfterEffects,
+            form: Form::AfterEffects,
+            fall: 0.8,
+            of_track: false,
             part: false,
             tail: true,
             to: None,
@@ -156,7 +172,7 @@ impl Dialogs {
     fn export(&mut self, ui: &mut Ui, s: &mut Session, t: &Theme) {
         let p = s.project().clone();
         let mut close = false;
-        let shut = window(ui, "Export", 430.0, |ui| {
+        let shut = window(ui, "Export", 520.0, |ui| {
             if let Some((path, l, n)) = &self.finished.clone() {
                 ui.label(RichText::new("Done").font(semibold(15.0)).color(t.good));
                 ui.label(if *n > 1 { format!("{n} files in {}", path.display()) } else { path.display().to_string() });
@@ -192,14 +208,30 @@ impl Dialogs {
                     ui.selectable_value(&mut self.what, What::Video, "Video with new sound").on_disabled_hover_text("Add a video first")
                 });
                 ui.selectable_value(&mut self.what, What::Stems, "One file per track");
+                ui.selectable_value(&mut self.what, What::App, "Other apps");
+                ui.selectable_value(&mut self.what, What::Keys, "Keyframes");
             });
             ui.add_space(4.0);
             let what = match self.what {
                 What::Mix => "The finished mix.",
                 What::Video => "A copy of your video with this mix. The picture is not encoded again, so it keeps its quality.",
                 What::Stems => "Every track by itself, all equally long, so they line up in any other program.",
+                What::App => "The arrangement itself, to go on working somewhere else.",
+                What::Keys => "Numbers per frame that follow the sound, to drive an animation.",
             };
             ui.label(RichText::new(what).color(t.dim));
+            if self.what == What::App || self.what == What::Keys {
+                self.others(ui, s, t);
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let text = RichText::new("Choose where…").color(t.on_accent).font(semibold(12.5));
+                    if ui.add_enabled(s.pool.loading() == 0, egui::Button::new(text).fill(t.accent)).clicked() {
+                        self.choose(s);
+                    }
+                    close |= ui.button("Cancel").clicked();
+                });
+                return;
+            }
             section(ui, t, "Format");
             if self.what != What::Video {
                 ui.horizontal_wrapped(|ui| {
@@ -294,9 +326,88 @@ impl Dialogs {
         }
     }
 
+    fn others(&mut self, ui: &mut Ui, s: &mut Session, t: &Theme) {
+        if self.what == What::App {
+            section(ui, t, "Open it in");
+            ui.horizontal_wrapped(|ui| {
+                for k in Kind::ALL {
+                    ui.selectable_value(&mut self.kind, k, k.name());
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new(self.kind.help()).color(t.dim));
+            let p = s.project();
+            if p.tracks.iter().chain([&p.master]).any(|t| t.effects.iter().any(|e| e.on))
+                && !matches!(self.kind, Kind::Markers | Kind::CueSheet)
+            {
+                ui.add_space(4.0);
+                egui::Frame::new().fill(mix(t.base, t.accent, 0.16)).corner_radius(6).inner_margin(8).show(ui, |ui| {
+                    ui.label("Effects on tracks and on the master do not come along. Effects on clips do: those clips are rendered into new files. For the exact mix, export a sound file as well.")
+                });
+            }
+            return;
+        }
+        section(ui, t, "Use them in");
+        ui.horizontal_wrapped(|ui| {
+            for f in Form::ALL {
+                ui.selectable_value(&mut self.form, f, f.name());
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new(self.form.help()).color(t.dim));
+        section(ui, t, "Follow");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.of_track, false, "The whole mix");
+            let name = s.project().track(s.track).map(|t| t.name.clone()).unwrap_or_default();
+            ui.selectable_value(&mut self.of_track, true, format!("Only {name}"));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Fall back");
+            ui.add(egui::Slider::new(&mut self.fall, 0.0..=0.97).show_value(false)).accessible_name("Fall back");
+            ui.label(
+                RichText::new(if self.fall < 0.4 {
+                    "quickly"
+                } else if self.fall < 0.85 {
+                    "smoothly"
+                } else {
+                    "slowly"
+                })
+                .color(t.dim),
+            );
+        });
+    }
+
+    fn write_other(&mut self, s: &mut Session, to: PathBuf) {
+        let text = if self.what == What::App {
+            // Rendered clips go into a folder beside the file.
+            let dir = to.with_file_name(format!("{} sounds", to.file_stem().unwrap_or_default().to_string_lossy()));
+            match s.flatten(&dir) {
+                Ok(p) => self.kind.write(&p),
+                Err(e) => return s.complain(e),
+            }
+        } else {
+            let (track, p) = (s.track, s.project().clone());
+            let only = if self.of_track && track != MASTER { Some(vec![track]) } else { None };
+            let o = Render { range: s.range.filter(|_| self.part), tail: false, only, ..Render::default() };
+            let Some(r) = foley_engine::render(&p, &mut s.pool, &o, |_| true) else { return };
+            analyse(&r.l, &r.r, r.rate, p.fps, o.range.map_or(Time::ZERO, |r| r.0), self.fall).write(self.form)
+        };
+        match std::fs::write(&to, text) {
+            Ok(()) => self.finished = Some((to, None, 1)),
+            Err(e) => s.complain(e.to_string()),
+        }
+    }
+
     fn choose(&self, s: &Session) {
         let (name, f) = (s.project().name.clone(), s.settings.format);
         match self.what {
+            What::App | What::Keys => {
+                let (e, n) =
+                    if self.what == What::App { (self.kind.ending(), self.kind.name()) } else { (self.form.ending(), self.form.name()) };
+                s.pick(move |d| {
+                    d.set_title("Export").set_file_name(format!("{name}.{e}")).add_filter(n, &[e]).save_file().map(Picked::Export)
+                })
+            }
             What::Stems => s.pick(|d| d.set_title("Put the files into").pick_folder().map(Picked::Export)),
             What::Mix => s.pick(move |d| {
                 d.set_title("Export")
@@ -316,6 +427,9 @@ impl Dialogs {
 
     fn start(&mut self, s: &mut Session) {
         let Some(to) = self.to.take() else { return };
+        if self.what == What::App || self.what == What::Keys {
+            return self.write_other(s, to);
+        }
         let p = s.project().clone();
         let video = p.video.clone().filter(|_| self.what == What::Video);
         let range = if let Some(v) = &video {

@@ -303,6 +303,55 @@ fn files_from_other_programs_land_under_the_pointer() {
 }
 
 #[test]
+fn rendering_a_clip_keeps_its_sound_and_place() {
+    let mut d = Desk::new();
+    let dir = std::env::temp_dir().join(format!("foleybench-bounce-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    d.s().path = Some(dir.join("x.foley"));
+    let id = d.clips()[0].id;
+    d.s().history.edit("Prepare", |p| {
+        p.set_speed(id, 2.0);
+        p.reverse(&[id]);
+        p.add_effect(edit::Rack::Clip(id), "saturate");
+        p.each_clip(&[id], |c| c.gain_db = -6.0);
+    });
+    d.steps(2);
+    d.wait();
+    let mix = |d: &mut Desk| {
+        let p = d.s().project().clone();
+        foley_engine::render(&p, &mut d.s().pool, &foley_engine::Render { tail: false, ..Default::default() }, |_| true).unwrap().l
+    };
+    let before = mix(&mut d);
+    d.s().sel = vec![id];
+    d.s().run(Action::Bounce);
+    let c = d.s().project().clip(id).unwrap().clone();
+    assert!(c.effects.is_empty() && c.speed == 1.0 && !c.reverse && c.gain_db == -6.0 && near(c.start, 1.0));
+    let after = mix(&mut d);
+    let n = before.len().min(after.len());
+    // The joins fade differently for a moment, everything else is the same.
+    let off = (0..n).filter(|i| (before[*i] - after[*i]).abs() > 1e-3).count();
+    assert!(off < 400, "{off} samples differ");
+    d.s().run(Action::Undo);
+    assert_eq!(d.s().project().clip(id).unwrap().effects.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn clips_can_be_merged() {
+    let mut d = Desk::new();
+    let dir = std::env::temp_dir().join(format!("foleybench-merge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    d.s().path = Some(dir.join("x.foley"));
+    let ids: Vec<Id> = d.clips()[..2].iter().map(|c| c.id).collect();
+    d.s().sel = ids;
+    d.s().run(Action::Merge);
+    let c = d.clips();
+    assert_eq!(c.len(), 3);
+    assert!(near(c[0].start, 1.0) && near(c[0].len, 5.0), "{} {}", c[0].start.secs(), c[0].len.secs());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn every_action_runs_without_trouble() {
     let mut d = Desk::new();
     for a in Action::ALL {

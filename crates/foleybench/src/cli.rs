@@ -22,6 +22,10 @@ Foleybench puts sound to motion graphics.
       --video                            put the mix into a copy of the project's video
       --bits 16|24|32   --kbps N         quality
   foleybench stems PROJECT -o FOLDER     write every track by itself
+  foleybench convert PROJECT -o FILE     for another app, chosen by the ending or --to:
+                                         jsx py otio fcpxml mlt rpp edl csv
+  foleybench keys PROJECT or SOUND -o FILE   keyframes that follow the sound
+                                         (jsx py json css csv) --fps N --fall 0..1
   foleybench measure FILE...             loudness and peak of sound files
   foleybench inspect PROJECT             what is in a project
   foleybench make SOUND -o FILE          make a sound; without a name, list them
@@ -31,6 +35,14 @@ Foleybench puts sound to motion graphics.
   foleybench play FILE [--output ID] [--volume PERCENT]
   foleybench --version | --help
 ";
+
+/// Prints a line. A reader that stops listening, such as `head`, is no error.
+macro_rules! say {
+    ($($x:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), $($x)*);
+    }};
+}
 
 struct Args(Vec<String>);
 
@@ -63,14 +75,14 @@ pub fn run() -> ExitCode {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     let done = match a.first().map(|s| s.as_str()) {
         Some("--help" | "-h" | "help") => {
-            print!("{HELP}");
+            say!("{HELP}");
             Ok(())
         }
         Some("--version" | "-V") => {
-            println!("foleybench {}", env!("CARGO_PKG_VERSION"));
+            say!("foleybench {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "demo" | "outputs" | "play")) => {
+        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "convert" | "keys" | "demo" | "outputs" | "play")) => {
             let c = c.to_string();
             a.remove(0);
             command(&c, Args(a))
@@ -132,7 +144,7 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
     match name {
         "outputs" => {
             for d in device::outputs() {
-                println!("{}\n    {}", d.name, d.id);
+                say!("{}\n    {}", d.name, d.id);
             }
             Ok(())
         }
@@ -142,20 +154,20 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
             for f in &a.0 {
                 let s = Source::load(Path::new(f), RATE).map_err(|e| e.to_string())?;
                 let l = loudness::measure(&s.pcm.l, s.pcm.right(), RATE).ok_or("This could not be measured")?;
-                println!("{}   {f}", show(&l));
+                say!("{}   {f}", show(&l));
             }
             Ok(())
         }
         "inspect" => {
             a.end(1)?;
             let p = load(&a.file()?).map_err(|e| e.to_string())?;
-            println!("{}: {} at {} fps, {} markers", p.name, p.fps.timecode(p.end()), p.fps.label(), p.markers.len());
+            say!("{}: {} at {} fps, {} markers", p.name, p.fps.timecode(p.end()), p.fps.label(), p.markers.len());
             for t in p.tracks.iter().chain([&p.master]) {
                 let fx: Vec<&str> = t.effects.iter().map(|e| e.kind.as_str()).collect();
-                println!("  {:<20} {:>6.1} dB   {:>3} clips   {}", t.name, t.gain_db, t.clips.len(), fx.join(", "));
+                say!("  {:<20} {:>6.1} dB   {:>3} clips   {}", t.name, t.gain_db, t.clips.len(), fx.join(", "));
             }
             for m in p.media.values() {
-                println!("  {} {}", if m.path.exists() { "       " } else { "missing" }, m.path.display());
+                say!("  {} {}", if m.path.exists() { "       " } else { "missing" }, m.path.display());
             }
             Ok(())
         }
@@ -176,7 +188,7 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
             }
             a.end(1)?;
             let Some(kind) = a.0.first() else {
-                Sound::ALL.iter().for_each(|s| println!("{:<16} {}", s.name(), s.group()));
+                Sound::ALL.iter().for_each(|s| say!("{:<16} {}", s.name(), s.group()));
                 return Ok(());
             };
             let mut r = Sound::ALL
@@ -223,7 +235,7 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
                     let r = render(&p, &mut pool, &o, |_| true).ok_or("Stopped")?;
                     let f = out.join(format!("{:02} {}.wav", i + 1, t.name.replace('/', "_")));
                     write(&f, &r.l, &r.r, r.rate, Format::Wav, q).map_err(|e| e.to_string())?;
-                    println!("{}", f.display());
+                    say!("{}", f.display());
                 }
                 return Ok(());
             }
@@ -244,9 +256,53 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
             let secs = r.l.len() as f64 / r.rate as f64;
             if let Some(l) = r.loudness {
-                println!("{}", show(&l));
+                say!("{}", show(&l));
             }
-            println!("{}: {secs:.1} s of sound in {:.1} s", out.display(), began.elapsed().as_secs_f64());
+            say!("{}: {secs:.1} s of sound in {:.1} s", out.display(), began.elapsed().as_secs_f64());
+            Ok(())
+        }
+        "convert" => {
+            let out = PathBuf::from(a.value("-o")?.ok_or("Say where to put it, with -o FILE")?);
+            let to = a.value("--to")?;
+            a.end(1)?;
+            let from = a.file()?;
+            let mut s = crate::session::Session::new(Settings::default(), true, Arc::new(|| ()));
+            s.open(&from);
+            if let Some(t) = s.toasts.iter().find(|t| t.bad) {
+                return Err(t.text.clone());
+            }
+            let ending = to.unwrap_or(out.extension().unwrap_or_default().to_string_lossy().to_lowercase());
+            if ending == "foley" {
+                return save(s.project(), &out).map_err(|e| e.to_string());
+            }
+            let k = foley_link::Kind::ALL.into_iter().find(|k| k.ending() == ending).ok_or(format!("{ending} is not known"))?;
+            let paths: Vec<PathBuf> = s.project().media.values().map(|m| m.path.clone()).collect();
+            paths.iter().for_each(|p| s.pool.request(p));
+            s.pool.wait();
+            let dir = out.with_file_name(format!("{} sounds", out.file_stem().unwrap_or_default().to_string_lossy()));
+            let p = s.flatten(&dir)?;
+            std::fs::write(&out, k.write(&p)).map_err(|e| e.to_string())
+        }
+        "keys" => {
+            use foley_link::keys::{Form, analyse};
+            let out = PathBuf::from(a.value("-o")?.ok_or("Say where to put it, with -o FILE")?);
+            let fps = a.number("--fps")?;
+            let fall = a.number("--fall")?.unwrap_or(0.8) as f32;
+            a.end(1)?;
+            let from = a.file()?;
+            let ending = out.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+            let form = Form::ALL.into_iter().find(|f| f.ending() == ending).ok_or(format!("{ending} is not known"))?;
+            let (l, r, own) = if from.extension().is_some_and(|e| e == "foley") {
+                let (p, mut pool) = open(&from)?;
+                let r = render(&p, &mut pool, &Render { tail: false, ..Render::default() }, |_| true).ok_or("Stopped")?;
+                (r.l, r.r, p.fps)
+            } else {
+                let s = Source::load(&from, RATE).map_err(|e| e.to_string())?;
+                (s.pcm.l.clone(), s.pcm.right().to_vec(), FrameRate::default())
+            };
+            let k = analyse(&l, &r, RATE, fps.map_or(own, FrameRate::from_f64), Time::ZERO, fall);
+            std::fs::write(&out, k.write(form)).map_err(|e| e.to_string())?;
+            say!("{} frames, {} hits", k.levels.len(), k.hits.len());
             Ok(())
         }
         "demo" => {
@@ -256,7 +312,7 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
             crate::demo::fill(&mut s, &dir.join("sounds"));
             let file = dir.join("Logo reveal.foley");
             save(s.project(), &file).map_err(|e| e.to_string())?;
-            println!("{}", file.display());
+            say!("{}", file.display());
             Ok(())
         }
         "play" => {
@@ -308,7 +364,7 @@ fn play(path: &Path, id: Option<&str>, volume: f32) -> Result<(), String> {
             break;
         }
     }
-    println!(
+    say!(
         "{}: {:.1} s played, {} dropouts, at most {:.0} % of the time used",
         out.info.name,
         started.elapsed().as_secs_f64(),
