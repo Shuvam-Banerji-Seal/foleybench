@@ -344,17 +344,21 @@ impl Fx for Tone {
         self.v[i.min(2)].set(v);
     }
     fn run(&mut self, l: &mut [f32], r: &mut [f32], _: Side) {
-        let before = self.v.map(|v| v.value());
-        for v in &mut self.v {
-            v.skip(l.len(), self.k);
-        }
-        if before != self.v.map(|v| v.value()) {
-            self.update();
-        }
-        for (ch, s) in [l, r].into_iter().zip(&mut self.s) {
-            for x in ch.iter_mut() {
-                for (s, c) in s.iter_mut().zip(&self.c) {
-                    *x = s.next(c, *x);
+        // Short steps while something moves, one step when nothing does.
+        let still = self.v.iter().all(|v| v.value() == v.target());
+        let step = if still { l.len().max(1) } else { 8 };
+        for (l, r) in l.chunks_mut(step).zip(r.chunks_mut(step)) {
+            if !still {
+                for v in &mut self.v {
+                    v.skip(l.len(), self.k);
+                }
+                self.update();
+            }
+            for (ch, s) in [l, r].into_iter().zip(&mut self.s) {
+                for x in ch.iter_mut() {
+                    for (s, c) in s.iter_mut().zip(&self.c) {
+                        *x = s.next(c, *x);
+                    }
                 }
             }
         }

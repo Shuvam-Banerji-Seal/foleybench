@@ -1,0 +1,24 @@
+[package]
+name = "foley-engine"
+description = "Mixer, playback and rendering for Foleybench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal = { version = "0.18.2", features = ["pipewire"] }
+ebur128 = "0.1.10"
+foley-core.workspace = true
+foley-dsp.workspace = true
+foley-media.workspace = true
+rtrb = "0.4"
+thiserror.workspace = true
+
+[dev-dependencies]
+assert_no_alloc = "1.1"
+
+[lints]
+workspace = true
