@@ -657,6 +657,26 @@ fn master(ui: &mut Ui, s: &mut Session, t: &Theme) {
                 .color(t.dim),
         );
     }
+    if !s.mix.findings.is_empty() {
+        section(ui, t, "Sound check");
+        for f in s.mix.findings.clone() {
+            let ink = if f.serious { t.bad } else { t.accent };
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(if f.serious { ph::WARNING } else { ph::INFO }).color(ink).size(15.0));
+                ui.vertical(|ui| {
+                    ui.label(&f.text);
+                    if let Some(x) = f.fix
+                        && ui.button(x.name()).clicked()
+                    {
+                        s.history.edit(x.name(), |p| x.apply(p));
+                    }
+                });
+            });
+        }
+    } else if s.mix.loudness.is_some_and(|l| l.integrated.is_finite()) {
+        section(ui, t, "Sound check");
+        ui.label(RichText::new(format!("{} Nothing stands out.", ph::CHECK_CIRCLE)).color(t.good));
+    }
     section(ui, t, "Spectrum");
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
     ui.painter().rect_filled(r, 5, t.deep);

@@ -77,6 +77,7 @@ pub enum Picked {
     Folder(PathBuf),
     Collect(PathBuf),
     Relink(PathBuf),
+    Video(PathBuf),
 }
 
 /// The finished mix, drawn on the master row.
@@ -86,7 +87,22 @@ pub struct Mix {
     pub loudness: Option<Loudness>,
     /// Loudness every tenth of a second, in LUFS.
     pub over_time: Vec<f32>,
+    /// What could be better.
+    pub findings: Vec<crate::check::Finding>,
 }
+
+/// A name, an effect, and its settings.
+type Listen = (&'static str, &'static str, &'static [(&'static str, f32)]);
+
+/// Ways to hear the mix.
+pub const LISTEN: &[Listen] = &[
+    ("Normal", "", &[]),
+    ("One speaker (mono)", "gain", &[("route", 1.0)]),
+    ("Phone", "speaker", &[("type", 2.0)]),
+    ("Laptop", "speaker", &[("type", 5.0)]),
+    ("From the next room", "speaker", &[("type", 4.0)]),
+    ("Only the lows", "filter", &[("type", 0.0), ("cutoff", 180.0)]),
+];
 
 pub struct VideoState {
     pub preview: video::Preview,
@@ -103,6 +119,14 @@ struct Audition {
     _output: Option<Output>,
     path: PathBuf,
     waiting: bool,
+}
+
+/// A new version of the video on its way in.
+struct Swap {
+    video: Video,
+    preview: video::Preview,
+    old: Vec<video::Sign>,
+    found: Option<Receiver<Vec<Option<usize>>>>,
 }
 
 /// A recording that is running.
@@ -162,12 +186,17 @@ pub struct Session {
     mixed: Option<Arc<Project>>,
     changed_at: Instant,
     pub video: Option<VideoState>,
+    swap: Option<Swap>,
     pub live: Option<loudness::Live>,
     pub spectrum: analysis::Spectrum,
     pub scope: Vec<[f32; 2]>,
     tap: Vec<[f32; 2]>,
     pub load: f32,
     pub levels: HashMap<Id, [f32; 2]>,
+    /// Which entry of [`LISTEN`] is on.
+    pub listen: usize,
+    pub metronome: bool,
+    taps: Vec<Instant>,
     audition: Option<Audition>,
     builder: Builder,
     ctl: Controls,
@@ -226,12 +255,16 @@ impl Session {
             mixed: None,
             changed_at: Instant::now(),
             video: None,
+            swap: None,
             live: loudness::Live::new(RATE),
             spectrum: analysis::Spectrum::new(RATE as f32, 96),
             scope: vec![],
             tap: vec![],
             load: 0.0,
             levels: HashMap::new(),
+            listen: 0,
+            metronome: false,
+            taps: vec![],
             audition: None,
             builder: Builder::default(),
             ctl,
@@ -309,6 +342,38 @@ impl Session {
         {
             self.toast("Bluetooth speakers are often late. Choose \"Measure its delay\" in this menu to keep picture and sound together.");
         }
+    }
+
+    /// Changes how the mix is heard, without changing the mix.
+    pub fn listen_as(&mut self, i: usize) {
+        self.listen = i.min(LISTEN.len() - 1);
+        let (_, kind, set) = LISTEN[self.listen];
+        self.ctl.monitor(foley_dsp::spec(kind).map(|s| {
+            let mut slot = foley_dsp::Slot::new(s, RATE as f32);
+            for (k, v) in set {
+                if let Some(i) = s.index(k) {
+                    slot.fx.set(i, *v);
+                }
+            }
+            slot.reset();
+            slot
+        }));
+    }
+
+    fn tap(&mut self) {
+        let now = Instant::now();
+        if self.taps.last().is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+            self.taps.clear();
+        }
+        self.taps.push(now);
+        let n = self.taps.len();
+        if n < 4 {
+            return self.toast(format!("Keep tapping: {} more", 4 - n));
+        }
+        let secs = (now - self.taps[0]).as_secs_f64() / (n - 1) as f64;
+        let bpm = (60.0 / secs * 10.0).round() / 10.0;
+        self.history.edit("Tap tempo", |p| p.tempo.bpm = bpm.clamp(20.0, 400.0));
+        self.toast(format!("{bpm:.1} beats per minute"));
     }
 
     pub fn set_volume(&mut self, v: f32) {
@@ -464,6 +529,7 @@ impl Session {
         self.sync();
         self.follow_sound();
         self.poll_video();
+        self.poll_swap();
         self.poll_mix();
         self.poll_audition();
         self.poll_take();
@@ -493,6 +559,7 @@ impl Session {
     /// Whether something is moving, so the window should keep drawing.
     pub fn busy(&self) -> bool {
         self.playing
+            || self.swap.is_some()
             || self.measuring.is_some()
             || self.mix_job.is_some()
             || self.pool.loading() > 0
@@ -518,6 +585,9 @@ impl Session {
             let fresh = self.built.is_none();
             let (g, missing) = self.builder.build(&p, &mut self.pool, fresh);
             self.ctl.send(g);
+            let beat = p.tempo.beat().secs() * RATE as f64;
+            let click = foley_engine::Click { beat, offset: p.tempo.offset.secs() * RATE as f64, per_bar: p.tempo.beats_per_bar };
+            self.ctl.click(self.metronome.then_some(click));
             self.ctl.set_loop(if p.looping { p.loop_range.map(|(a, b)| (a.samples(RATE), b.samples(RATE))) } else { None });
             self.missing = missing.into_iter().filter(|m| self.pool.error(&m.0).is_some()).collect();
             self.built = Some(p);
@@ -701,6 +771,7 @@ impl Session {
                 }
                 Picked::Collect(p) => self.collect(&p),
                 Picked::Relink(p) => self.relink(&p),
+                Picked::Video(p) => self.replace_video(&p),
                 // The export window picks these up itself.
                 Picked::Export(p) => self.view.export_to = Some(p),
             }
@@ -930,6 +1001,10 @@ impl Session {
     }
 
     pub fn add_video(&mut self, path: &Path) {
+        // With sounds already in place, a second video is a new version of the first.
+        if self.project().video.is_some() && self.project().clips().next().is_some() {
+            return self.replace_video(path);
+        }
         let info = match video::probe(path) {
             Ok(i) => i,
             Err(e) => return self.complain(e.to_string()),
@@ -1146,6 +1221,137 @@ impl Session {
         }
     }
 
+    /// Starts comparing a new version of the video with the one in use.
+    pub fn replace_video(&mut self, path: &Path) {
+        let Some(old) = self.project().video.clone() else { return self.add_video(path) };
+        let info = match video::probe(path) {
+            Ok(i) => i,
+            Err(e) => return self.complain(e.to_string()),
+        };
+        let Some((_, width, height)) = info.video else {
+            return self.complain("This file has no picture.");
+        };
+        let signs = self.video.as_ref().map(|v| v.preview.signs()).unwrap_or_default();
+        if signs.is_empty() {
+            return self.toast("The current video is still being read. Try again in a moment.");
+        }
+        let wake = self.wake.clone();
+        // Both are compared at the frame rate of the first one.
+        match video::Preview::open(path, old.fps, info.len, move || wake()) {
+            Ok(preview) => {
+                let video = Video { path: path.into(), len: info.len, width, height, ..old };
+                self.swap = Some(Swap { video, preview, old: signs, found: None });
+                self.toast("Comparing the new video with the old one…");
+            }
+            Err(e) => self.complain(e.to_string()),
+        }
+    }
+
+    fn poll_swap(&mut self) {
+        let Some(s) = &mut self.swap else { return };
+        if let Some(e) = s.preview.error() {
+            self.swap = None;
+            return self.complain(e);
+        }
+        if s.found.is_none() {
+            let new = s.preview.signs();
+            if !new.is_empty() {
+                let (tx, rx) = channel();
+                let (old, wake) = (std::mem::take(&mut s.old), self.wake.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(video::follow(&old, &new));
+                    wake();
+                });
+                s.found = Some(rx);
+            }
+            return;
+        }
+        let Some(map) = s.found.as_ref().and_then(|r| r.try_recv().ok()) else { return };
+        let Some(s) = self.swap.take() else { return };
+        self.follow_video(s.video, &map);
+    }
+
+    /// Moves every sound with the frame its loudest moment belongs to.
+    fn follow_video(&mut self, new: Video, map: &[Option<usize>]) {
+        let p = self.project().clone();
+        let Some(old) = p.video.clone() else { return };
+        let fps = old.fps;
+        // The time a moment has moved to, or `None` when its picture is gone.
+        let moved = |t: Time| -> Option<Time> {
+            let f = fps.frame_at(t - old.start);
+            match usize::try_from(f).ok().and_then(|f| map.get(f)) {
+                Some(Some(g)) => Some(t + fps.at(*g as i64) - fps.at(f)),
+                Some(None) => None,
+                None => Some(t),
+            }
+        };
+        let own = p.media.iter().find(|(_, m)| m.path == old.path).map(|(i, _)| *i);
+        let (mut shifts, mut gone, mut stay) = (vec![], vec![], 0);
+        for (_, c) in p.clips() {
+            if Some(c.media) == own {
+                continue;
+            }
+            // Music and backgrounds belong to the whole film, not to one moment.
+            if c.len > Time::from_secs(10.0) {
+                stay += 1;
+                continue;
+            }
+            let at = self.clip_peak(c).unwrap_or(c.start);
+            match moved(at) {
+                Some(t) if t != at => shifts.push((c.id, t - at)),
+                Some(_) => {}
+                None => gone.push(c.id),
+            }
+        }
+        let sound = own.map(|_| new.path.clone());
+        let n = shifts.len();
+        self.history.edit("Follow new video", |p| {
+            p.video = Some(new.clone());
+            for (id, d) in &shifts {
+                p.each_clip(&[*id], |c| c.start = (c.start + *d).max(Time::ZERO));
+            }
+            p.each_clip(&gone, |c| c.mute = true);
+            p.markers.retain_mut(|m| match moved(m.t) {
+                Some(t) => {
+                    m.t = t;
+                    true
+                }
+                None => false,
+            });
+            for r in &mut p.regions {
+                if let (Some(a), Some(b)) = (moved(r.start), moved(r.end)) {
+                    (r.start, r.end) = (a.min(b), a.max(b));
+                }
+            }
+            // The video's own sound is simply exchanged.
+            if let Some(o) = own
+                && let Some(m) = p.media.get_mut(&o)
+            {
+                let m = Arc::make_mut(m);
+                (m.path, m.len) = (new.path.clone(), new.len);
+                let ids: Vec<Id> = p.clips().filter(|(_, c)| c.media == o).map(|(_, c)| c.id).collect();
+                p.each_clip(&ids, |c| c.len = c.len.min((new.len - c.offset).max(edit::SHORTEST)));
+            }
+        });
+        if let Some(s) = sound {
+            self.pool.request(&s);
+        }
+        self.dirty = true;
+        let mut text = if n == 0 {
+            "The new video is in. No sound had to move.".to_string()
+        } else {
+            format!("The new video is in, and {n} sounds moved with it.")
+        };
+        if stay > 0 {
+            text += &format!(" {stay} long sounds stayed where they were.");
+        }
+        if !gone.is_empty() {
+            text += &format!(" {} belong to pictures that are gone, so they are muted and selected.", gone.len());
+            self.sel = gone;
+        }
+        self.toast(text);
+    }
+
     /// The picture to show for the moment being heard.
     pub fn frame_index(&self) -> Option<usize> {
         let v = self.project().video.as_ref()?;
@@ -1191,7 +1397,8 @@ impl Session {
                     over_time.push(live.momentary.max(-70.0) as f32);
                 }
             }
-            let _ = tx.send(Mix { peaks: Some(Peaks::new(&mono, r.rate as f32)), loudness: r.loudness, over_time });
+            let findings = crate::check::look(&r.l, &r.r, r.rate, r.loudness);
+            let _ = tx.send(Mix { peaks: Some(Peaks::new(&mono, r.rate as f32)), loudness: r.loudness, over_time, findings });
             wake();
         });
     }
@@ -1577,6 +1784,11 @@ impl Session {
                     self.go_to(t);
                 }
             }
+            Metronome => {
+                self.metronome ^= true;
+                self.dirty = true;
+            }
+            TapTempo => self.tap(),
             Record => self.record(),
             MeasureDelay => self.measure_delay(),
             ShuttleBack => self.shuttle(-1.0),
@@ -1625,6 +1837,8 @@ impl Session {
                 });
                 self.toast(format!("Marked {} cuts", cuts.len()));
             }
+            ReplaceVideo => self
+                .pick(|d| d.set_title("New version of the video").add_filter("Video", foley_media::VIDEO).pick_file().map(Picked::Video)),
             Draft => self.draft(),
             HitsToMarkers => {
                 if !self.need(1) {

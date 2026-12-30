@@ -119,6 +119,8 @@ actions! {
     TenRight "Ten frames forward" "Play" "Shift+Right" "Shift+PageDown" "Shift+Right";
     PrevEdit "Previous edit or marker" "Play" "Ctrl+Left" "J" "Up";
     NextEdit "Next edit or marker" "Play" "Ctrl+Right" "K" "Down";
+    Metronome "Metronome on or off" "Play" "Shift+C" "=" "=";
+    TapTempo "Tap the tempo" "Play" "Shift+T" "=" "=";
     Record "Record onto the track" "Play" "F9" "=" "=";
     MeasureDelay "Measure the delay of the speaker" "Play" "" "=" "=";
     ShuttleBack "Play backwards, faster each time" "Play" "J" "" "J";
@@ -132,6 +134,7 @@ actions! {
     AddMarker "Add marker" "Mark" "Enter" "Asterisk Enter" "M Enter";
     AddRegion "Make a region from the selection" "Mark" "Shift+Enter" "=" "=";
     CutsToMarkers "Mark every cut in the video" "Mark" "" "=" "=";
+    ReplaceVideo "Replace the video and follow its changes…" "File" "" "=" "=";
     Draft "Draft sounds from the picture" "Mark" "" "=" "=";
     HitsToMarkers "Mark every hit in the clip" "Mark" "" "=" "=";
     FindTempo "Find the tempo of the clip" "Mark" "" "=" "=";

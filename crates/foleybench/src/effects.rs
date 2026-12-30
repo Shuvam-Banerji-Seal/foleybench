@@ -39,7 +39,9 @@ pub fn rack(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack) {
             ui.menu_button(format!("{} Add", ph::PLUS), |ui| {
                 effect_menu(ui, |kind| {
                     s.history.edit("Add effect", |p| p.add_effect(place, kind));
-                })
+                });
+                ui.separator();
+                chain_menu(ui, s, place);
             });
         });
     });
@@ -70,6 +72,53 @@ pub fn rack(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack) {
             {
                 let e = r.remove(from);
                 r.insert(at.min(r.len()), e);
+            }
+        });
+    }
+}
+
+/// Whole racks: ready-made, saved, and saving this one.
+fn chain_menu(ui: &mut Ui, s: &mut Session, place: Rack) {
+    ui.menu_button("Ready-made chains", |ui| {
+        for (name, about, steps) in crate::chains::READY {
+            if ui.button(*name).on_hover_text(*about).clicked() {
+                let list = crate::chains::build(steps);
+                s.history.edit("Add chain", |p| p.paste_effects(place, &list));
+                ui.close();
+            }
+        }
+    });
+    let saved = crate::chains::saved();
+    if !saved.is_empty() {
+        ui.menu_button("My chains", |ui| {
+            for name in saved {
+                let q = ui.button(&name).on_hover_text("Right-click to delete");
+                if q.clicked() {
+                    match crate::chains::load(&name) {
+                        Some(list) => s.history.edit("Add chain", |p| p.paste_effects(place, &list)),
+                        None => s.complain(format!("{name} could not be read.")),
+                    }
+                    ui.close();
+                }
+                if q.secondary_clicked() {
+                    crate::chains::forget(&name);
+                }
+            }
+        });
+    }
+    let list = s.project().rack(place).cloned().unwrap_or_default();
+    if !list.is_empty() {
+        ui.menu_button("Save this chain", |ui| {
+            let key = egui::Id::unique("chain name");
+            let mut name = ui.data(|m| m.get_temp::<String>(key)).unwrap_or_default();
+            ui.add(egui::TextEdit::singleline(&mut name).hint_text("Name")).accessible_name("Name of the chain");
+            ui.data_mut(|m| m.insert_temp(key, name.clone()));
+            if ui.button("Save").clicked() {
+                match crate::chains::save(&name, &list) {
+                    Ok(()) => s.toast(format!("Saved. Find it under My chains as \"{}\".", name.trim())),
+                    Err(e) => s.complain(e),
+                }
+                ui.close();
             }
         });
     }

@@ -81,7 +81,11 @@ struct Shared {
     done: bool,
     error: Option<String>,
     motion: Vec<f32>,
+    signs: Vec<Sign>,
 }
+
+/// A frame reduced to 16 by 9 grey values, enough to recognise it again.
+pub type Sign = [u8; 144];
 
 /// A small copy of the video in which every frame is a full picture, so any
 /// frame can be shown at once. It can be used while it is still being made.
@@ -176,6 +180,11 @@ impl Preview {
         File::open(&self.file).or_else(|_| File::open(self.file.with_extension("part"))).ok()
     }
 
+    /// A small print of every frame, once all are known.
+    pub fn signs(&self) -> Vec<Sign> {
+        self.shared.lock().map(|s| if s.signs.len() == s.index.len() { s.signs.clone() } else { vec![] }).unwrap_or_default()
+    }
+
     /// How much the picture changes at each frame, once that is known.
     pub fn motion(&self) -> Vec<f32> {
         self.shared.lock().map(|s| s.motion.clone()).unwrap_or_default()
@@ -263,6 +272,7 @@ fn finish(file: &Path, shared: &Mutex<Shared>, stop: &AtomicBool, wake: &dyn Fn(
     let Ok(mut f) = File::open(file) else { return };
     let mut before: Option<Vec<u8>> = None;
     let mut motion = Vec::with_capacity(index.len());
+    let mut signs: Vec<Sign> = Vec::with_capacity(index.len());
     for (i, (at, len)) in index.iter().enumerate() {
         if stop.load(Relaxed) {
             return;
@@ -290,6 +300,15 @@ fn finish(file: &Path, shared: &Mutex<Shared>, stop: &AtomicBool, wake: &dyn Fn(
             _ => 0.0,
         };
         motion.push(change);
+        let mut sign = signs.last().copied().unwrap_or([0; 144]);
+        if let Some(s) = &small {
+            for (i, v) in sign.iter_mut().enumerate() {
+                let (x, y) = (i % 16 * 2, i / 16 * 2);
+                *v = ((s[y * 32 + x] as u16 + s[y * 32 + x + 1] as u16 + s[(y + 1) * 32 + x] as u16 + s[(y + 1) * 32 + x + 1] as u16) / 4)
+                    as u8;
+            }
+        }
+        signs.push(sign);
         before = small.or(before);
         if i % 200 == 199
             && let Ok(mut s) = shared.lock()
@@ -300,6 +319,7 @@ fn finish(file: &Path, shared: &Mutex<Shared>, stop: &AtomicBool, wake: &dyn Fn(
     }
     if let Ok(mut s) = shared.lock() {
         s.motion = motion;
+        s.signs = signs;
     }
     wake();
 }
@@ -390,9 +410,120 @@ pub fn events(motion: &[f32], cuts: &[usize], fps: f64) -> Vec<Event> {
     out
 }
 
+fn unlike(a: &Sign, b: &Sign) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() as f32 / a.len() as f32
+}
+
+/// Finds every frame of an old version in a new one. `None` means that the
+/// frame is gone.
+pub fn follow(old: &[Sign], new: &[Sign]) -> Vec<Option<usize>> {
+    if old.is_empty() || new.is_empty() {
+        return vec![None; old.len()];
+    }
+    // Long videos are compared on every second, third... frame, and refined after.
+    let step = (1..).find(|k| (old.len() / k + 1) * (new.len() / k + 1) <= 12_000_000).unwrap_or(1);
+    let a: Vec<&Sign> = old.iter().step_by(step).collect();
+    let b: Vec<&Sign> = new.iter().step_by(step).collect();
+    let (n, m) = (a.len(), b.len());
+    // The best way through both, where frames may match, be left out or be added.
+    const GAP: f32 = 0.05;
+    let mut trace = vec![0u8; (n + 1) * (m + 1)];
+    let mut above: Vec<f32> = (0..=m).map(|j| -GAP * j as f32).collect();
+    let mut row = vec![0f32; m + 1];
+    for i in 1..=n {
+        row[0] = -GAP * i as f32;
+        for j in 1..=m {
+            let s = (1.0 - unlike(a[i - 1], b[j - 1]) / 5.0).max(-1.5);
+            let (hit, gone, added) = (above[j - 1] + s, above[j] - GAP, row[j - 1] - GAP);
+            let (best, way) = if hit >= gone && hit >= added {
+                (hit, 1)
+            } else if gone >= added {
+                (gone, 2)
+            } else {
+                (added, 3)
+            };
+            row[j] = best;
+            trace[i * (m + 1) + j] = way;
+        }
+        std::mem::swap(&mut above, &mut row);
+    }
+    let mut pairs = vec![];
+    let (mut i, mut j) = (n, m);
+    while i > 0 && j > 0 {
+        match trace[i * (m + 1) + j] {
+            1 => {
+                (i, j) = (i - 1, j - 1);
+                if unlike(a[i], b[j]) < 4.0 {
+                    pairs.push((i * step, j * step));
+                }
+            }
+            2 => i -= 1,
+            _ => j -= 1,
+        }
+    }
+    pairs.reverse();
+    // Runs that moved by the same amount belong together.
+    let mut out = vec![None; old.len()];
+    let mut k = 0;
+    while k < pairs.len() {
+        let shift = pairs[k].1 as i64 - pairs[k].0 as i64;
+        let from = k;
+        while k < pairs.len() && pairs[k].1 as i64 - pairs[k].0 as i64 == shift && (k == from || pairs[k].0 - pairs[k - 1].0 <= step * 3) {
+            k += 1;
+        }
+        let (x, y) = (pairs[from].0, (pairs[k - 1].0 + step).min(old.len()));
+        let cost = |d: i64| {
+            let list: Vec<f32> = (x..y).filter_map(|f| Some(unlike(&old[f], new.get(usize::try_from(f as i64 + d).ok()?)?))).collect();
+            if list.is_empty() { f32::MAX } else { list.iter().sum::<f32>() / list.len() as f32 }
+        };
+        let s = step as i64 - 1;
+        let best = (shift - s..=shift + s)
+            .min_by(|p, q| cost(*p).total_cmp(&cost(*q)).then((p - shift).abs().cmp(&(q - shift).abs())))
+            .unwrap_or(shift);
+        for (f, o) in out.iter_mut().enumerate().take(y).skip(x) {
+            *o = usize::try_from(f as i64 + best).ok().filter(|g| *g < new.len());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scenes of moving patterns. Every frame is recognisable.
+    fn film(scenes: &[(u32, usize, usize)]) -> Vec<Sign> {
+        scenes
+            .iter()
+            .flat_map(|(seed, from, to)| {
+                (*from..*to).map(move |f| {
+                    let mut s = [0u8; 144];
+                    for (i, v) in s.iter_mut().enumerate() {
+                        let (x, y) = ((i % 16) as f32, (i / 16) as f32);
+                        let k = *seed as f32;
+                        *v = (128.0 + 100.0 * ((x * (0.3 + k * 0.17) + f as f32 * 0.21).sin() * (y * (0.5 + k * 0.11) + k).cos())) as u8;
+                    }
+                    s
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_changed_film_is_followed() {
+        let old = film(&[(1, 0, 90), (2, 0, 120), (3, 0, 80)]);
+        // The first scene got 20 frames shorter, the second is as it was, a new
+        // one was put in, and the third lost its beginning.
+        let new = film(&[(1, 0, 70), (2, 0, 120), (7, 0, 45), (3, 30, 80)]);
+        let f = follow(&old, &new);
+        assert_eq!(f[40], Some(40));
+        assert_eq!(f[80], None);
+        assert_eq!(f[150], Some(130));
+        assert_eq!(f[215], None);
+        assert_eq!(f[260], Some(260 - 210 - 30 + 70 + 120 + 45));
+        let same = follow(&old, &old);
+        assert!(same.iter().enumerate().all(|(i, g)| *g == Some(i)));
+    }
 
     #[test]
     fn movement_becomes_moments() {

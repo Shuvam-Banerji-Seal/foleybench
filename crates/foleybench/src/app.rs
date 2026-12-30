@@ -274,7 +274,7 @@ fn menus(ui: &mut Ui, s: &mut Session) {
             }
         });
     };
-    add("File", &[&[New, Open, Save, SaveAs], &[Import, Export, Collect], &[Settings, Quit]]);
+    add("File", &[&[New, Open, Save, SaveAs], &[Import, ReplaceVideo, Export, Collect], &[Settings, Quit]]);
     add("Edit", &[&[Undo, Redo, History], &[Cut, Copy, Paste, Duplicate, Delete, RippleDelete], &[SelectAll, SelectNone], &[Palette]]);
     add(
         "Clip",
@@ -319,6 +319,9 @@ fn bar(ui: &mut Ui, s: &mut Session, t: &Theme) {
         }
         if icon(ui, t, ph::REPEAT, &s.keys.hint(LoopToggle), s.project().looping).clicked() {
             s.run(LoopToggle);
+        }
+        if icon(ui, t, ph::METRONOME, &s.keys.hint(Metronome), s.metronome).clicked() {
+            s.run(Metronome);
         }
         let on = s.take.is_some();
         if icon(ui, t, ph::RECORD, &s.keys.hint(Record), on).clicked() {
@@ -393,6 +396,17 @@ fn output(ui: &mut Ui, s: &mut Session, t: &Theme, wide: bool) {
         Some(_) => ph::SPEAKER_HIGH,
         None => ph::SPEAKER_SLASH,
     };
+    if s.listen > 0 {
+        // A reminder, so that nobody mixes for a phone by mistake.
+        let text = RichText::new(format!("{} {}", ph::EAR, crate::session::LISTEN[s.listen].0)).color(t.on_accent);
+        if ui
+            .add(egui::Button::new(text).fill(t.accent))
+            .on_hover_text("The export is not affected. Click to hear the mix normally again")
+            .clicked()
+        {
+            s.listen_as(0);
+        }
+    }
     let name =
         o.as_ref().map_or("No output".into(), |o| if wide { widgets::fit_text(ui, &o.name, body(12.0), 110.0) } else { String::new() });
     ui.menu_button(RichText::new(format!("{glyph} {name}")), |ui| {
@@ -423,6 +437,14 @@ fn output(ui: &mut Ui, s: &mut Session, t: &Theme, wide: bool) {
                 ui.close();
             }
         }
+        ui.menu_button(format!("{} Listen as if on", ph::EAR), |ui| {
+            for (i, l) in crate::session::LISTEN.iter().enumerate() {
+                if ui.selectable_label(s.listen == i, l.0).clicked() {
+                    s.listen_as(i);
+                    ui.close();
+                }
+            }
+        });
         ui.menu_button(format!("{} Microphone", ph::MICROPHONE), |ui| {
             if ui.selectable_label(s.settings.input.is_none(), "Same as the system").clicked() {
                 s.settings.input = None;

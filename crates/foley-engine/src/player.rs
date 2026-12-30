@@ -1,7 +1,7 @@
 //! The part that runs in the sound card's callback.
 
 use crate::Graph;
-use foley_dsp::{BLOCK, Smooth, smooth_k};
+use foley_dsp::{BLOCK, Slot, Smooth, smooth_k};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,17 @@ enum Cmd {
     Loop(Option<(i64, i64)>),
     Volume(f32),
     Speed(f32),
+    Monitor(Option<Box<Slot>>),
+    Click(Option<Click>),
+}
+
+/// Beats to be heard while playing. Never part of an export.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Click {
+    /// Samples per beat, and the sample of the first one.
+    pub beat: f64,
+    pub offset: f64,
+    pub per_bar: u32,
 }
 
 /// Which sample is heard when.
@@ -41,6 +52,10 @@ pub struct Player {
     graph: Option<Box<Graph>>,
     cmds: Consumer<Cmd>,
     trash: Producer<Option<Box<Graph>>>,
+    /// Shapes what the speaker gets, to hear the mix as others will.
+    monitor: Option<Box<Slot>>,
+    old_monitors: Producer<Box<Slot>>,
+    click: Option<Click>,
     reports: Producer<Report>,
     tap: Producer<[f32; 2]>,
     state: State,
@@ -74,6 +89,7 @@ enum Next {
 pub struct Controls {
     cmds: Producer<Cmd>,
     trash: Consumer<Option<Box<Graph>>>,
+    old_monitors: Consumer<Box<Slot>>,
     reports: Consumer<Report>,
     pub tap: Consumer<[f32; 2]>,
     in_flight: usize,
@@ -85,6 +101,7 @@ pub fn player(rate: u32) -> (Player, Controls) {
     let (cmd_tx, cmd_rx) = RingBuffer::new(256);
     let (trash_tx, trash_rx) = RingBuffer::new(16);
     let (rep_tx, rep_rx) = RingBuffer::new(256);
+    let (mon_tx, mon_rx) = RingBuffer::new(8);
     let (tap_tx, tap_rx) = RingBuffer::new(1 << 16);
     let r = rate as f32;
     let p = Player {
@@ -92,6 +109,9 @@ pub fn player(rate: u32) -> (Player, Controls) {
         graph: None,
         cmds: cmd_rx,
         trash: trash_tx,
+        monitor: None,
+        old_monitors: mon_tx,
+        click: None,
         reports: rep_tx,
         tap: tap_tx,
         state: State::Stopped,
@@ -110,7 +130,7 @@ pub fn player(rate: u32) -> (Player, Controls) {
         frac: 0.0,
         load: 0.0,
     };
-    (p, Controls { cmds: cmd_tx, trash: trash_rx, reports: rep_rx, tap: tap_rx, in_flight: 0, last: None, rate })
+    (p, Controls { cmds: cmd_tx, trash: trash_rx, old_monitors: mon_rx, reports: rep_rx, tap: tap_rx, in_flight: 0, last: None, rate })
 }
 
 impl Controls {
@@ -147,6 +167,15 @@ impl Controls {
     /// The app's own volume. It never goes above 1.
     pub fn volume(&mut self, v: f32) {
         let _ = self.cmds.push(Cmd::Volume(v.clamp(0.0, 1.0)));
+    }
+    /// Sends the sound for the speaker through an effect. The export, the
+    /// meters and the loudness do not notice.
+    pub fn monitor(&mut self, s: Option<Slot>) {
+        while self.old_monitors.pop().is_ok() {}
+        let _ = self.cmds.push(Cmd::Monitor(s.map(Box::new)));
+    }
+    pub fn click(&mut self, c: Option<Click>) {
+        let _ = self.cmds.push(Cmd::Click(c.filter(|c| c.beat > 100.0)));
     }
     /// 1 is normal, 2 is double, negative plays backwards.
     pub fn speed(&mut self, v: f32) {
@@ -200,6 +229,14 @@ impl Player {
                 Cmd::Loop(r) => self.looped = r,
                 Cmd::Volume(v) => self.volume.set(v),
                 Cmd::Speed(v) => self.speed_to = v,
+                Cmd::Monitor(m) => {
+                    if let Some(old) = std::mem::replace(&mut self.monitor, m)
+                        && let Err(rtrb::PushError::Full(old)) = self.old_monitors.push(old)
+                    {
+                        std::mem::forget(old);
+                    }
+                }
+                Cmd::Click(c) => self.click = c,
             }
         }
     }
@@ -230,6 +267,20 @@ impl Player {
                     rest.fill(0.0);
                 }
                 [] => {}
+            }
+        }
+        if let Some(m) = self.monitor.as_mut().filter(|_| channels == 2) {
+            for part in out.chunks_mut(BLOCK * 2) {
+                let n = part.len() / 2;
+                let mut b = [[0f32; BLOCK]; 2];
+                for (i, f) in part.as_chunks::<2>().0.iter().enumerate() {
+                    (b[0][i], b[1][i]) = (f[0], f[1]);
+                }
+                let [l, r] = &mut b;
+                m.run(&mut l[..n], &mut r[..n], None);
+                for (i, f) in part.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    *f = [b[0][i].clamp(-1.0, 1.0), b[1][i].clamp(-1.0, 1.0)];
+                }
             }
         }
         let time = out.len() as f32 / channels.max(1) as f32 / self.rate;
@@ -341,6 +392,23 @@ impl Player {
             }
         }
         g.run(self.pos, self.have, &mut self.buf);
+        if let Some(c) = self.click.filter(|_| self.state == State::Playing) {
+            // What comes out now belongs to a slightly earlier moment.
+            let first = self.pos - g.latency();
+            for i in 0..self.have {
+                let p = (first + i as i64) as f64 - c.offset;
+                let n = (p / c.beat).floor();
+                let t = (p - n * c.beat) as f32 / self.rate;
+                if t < 0.03 {
+                    let strong = (n as i64).rem_euclid(c.per_bar.max(1) as i64) == 0;
+                    let v = (t * if strong { 1760.0 } else { 1175.0 } * std::f32::consts::TAU).sin()
+                        * (-t * 160.0).exp()
+                        * if strong { 0.35 } else { 0.22 };
+                    self.buf[0][i] += v;
+                    self.buf[1][i] += v;
+                }
+            }
+        }
         self.pos += self.have as i64;
     }
 

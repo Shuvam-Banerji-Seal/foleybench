@@ -80,6 +80,20 @@ fn main() {
             a.s.run(Action::Draft);
         });
     }
+    if want("check") {
+        shot("check", [1440.0, 860.0], &|_| (), &|a| {
+            a.s.listen_as(2);
+            a.s.track = foley_core::MASTER;
+            a.s.view.rack_of_track = true;
+            // A mix with problems.
+            a.s.history.edit("Worse", |p| {
+                p.with_track(foley_core::MASTER, |t| {
+                    t.effects.clear();
+                    t.gain_db = 7.0;
+                });
+            });
+        });
+    }
     if want("master") {
         shot("master", [1440.0, 860.0], &|_| (), &|a| {
             a.s.track = foley_core::MASTER;

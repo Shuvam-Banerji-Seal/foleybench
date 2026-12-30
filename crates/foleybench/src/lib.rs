@@ -2,6 +2,8 @@
 
 pub mod actions;
 pub mod app;
+mod chains;
+mod check;
 mod cli;
 pub mod demo;
 mod dialogs;

@@ -367,6 +367,63 @@ fn clips_can_be_merged() {
 }
 
 #[test]
+fn sounds_follow_a_new_version_of_the_video() {
+    let dir = std::env::temp_dir().join(format!("foleybench-swap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Three scenes. In the new version the first one is a second shorter and
+    // the last one is gone.
+    let film = |name: &str, parts: &[(&str, f64)]| {
+        let mut c = std::process::Command::new("ffmpeg");
+        c.args(["-v", "error", "-y"]);
+        for (src, d) in parts {
+            c.args(["-f", "lavfi", "-t", &d.to_string(), "-i", src]);
+        }
+        let join: String = (0..parts.len()).map(|i| format!("[{i}]")).collect();
+        c.args(["-filter_complex", &format!("{join}concat=n={}:v=1[v]", parts.len()), "-map", "[v]", "-pix_fmt", "yuv420p"])
+            .arg(dir.join(name));
+        assert!(c.status().unwrap().success());
+        dir.join(name)
+    };
+    let (a, b, c) = ("testsrc=s=320x180:r=30", "mandelbrot=s=320x180:r=30", "testsrc2=s=320x180:r=30");
+    let old = film("old.mp4", &[(a, 3.0), (b, 3.0), (c, 2.0)]);
+    let new = film("new.mp4", &[(a, 2.0), (b, 3.0)]);
+    let mut d = Desk::new();
+    let ids: Vec<Id> = d.clips().iter().map(|c| c.id).collect();
+    d.s().history.edit("Place", |p| {
+        // Short sounds in each scene, and one long one.
+        for (id, at, len) in [(ids[0], 0.5, 0.4), (ids[1], 4.0, 0.4), (ids[2], 6.5, 0.4)] {
+            p.each_clip(&[id], |c| (c.start, c.len) = (secs(at), secs(len)));
+        }
+        p.each_clip(&[ids[3]], |c| (c.start, c.offset, c.len) = (secs(0.0), secs(0.0), secs(4.0)));
+        p.set_speed(ids[3], 0.3);
+        p.add_marker(secs(4.0), "In scene two");
+    });
+    let done = |d: &mut Desk, ok: &dyn Fn(&mut Desk) -> bool| {
+        for _ in 0..2000 {
+            d.steps(1);
+            if ok(d) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("took too long");
+    };
+    d.s().history.edit("Video", |p| {
+        p.video = Some(Video { path: old, start: Time::ZERO, len: secs(8.0), fps: FrameRate::whole(30), width: 320, height: 180 })
+    });
+    done(&mut d, &|d| d.s().video.as_ref().is_some_and(|v| !v.preview.signs().is_empty()));
+    d.s().replace_video(&new);
+    done(&mut d, &|d| d.s().project().video.as_ref().is_some_and(|v| v.path == new));
+    let at = |d: &mut Desk, i: usize| d.s().project().clip(ids[i]).unwrap().clone();
+    assert!(near(at(&mut d, 0).start, 0.5), "first scene: {}", at(&mut d, 0).start.secs());
+    assert!(near(at(&mut d, 1).start, 3.0), "second scene: {}", at(&mut d, 1).start.secs());
+    assert!(at(&mut d, 2).mute, "its scene is gone");
+    assert!(near(at(&mut d, 3).start, 0.0), "music stays");
+    assert!(near(d.s().project().markers[0].t, 3.0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn every_action_runs_without_trouble() {
     let mut d = Desk::new();
     for a in Action::ALL {
@@ -380,6 +437,7 @@ fn every_action_runs_without_trouble() {
                 | Action::Collect
                 | Action::Quit
                 | Action::New
+                | Action::ReplaceVideo
                 | Action::VideoWindow
                 | Action::Fullscreen
         ) {
