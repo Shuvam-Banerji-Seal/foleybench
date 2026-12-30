@@ -157,6 +157,7 @@ actions! {
     VideoWindow "Video in its own window" "View" "Ctrl+F4" "=" "=";
     Fullscreen "Full screen" "View" "F11" "=" "=";
     Shortcuts "Shortcuts" "Help" "F1" "=" "=";
+    Sample "Open the sample project" "Help" "" "=" "=";
     About "About Foleybench" "Help" "" "=" "=";
 }
 

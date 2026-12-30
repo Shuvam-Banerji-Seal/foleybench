@@ -110,6 +110,7 @@ pub enum After {
     New,
     Open,
     OpenRecent(usize),
+    Sample,
     Quit,
 }
 
@@ -226,7 +227,7 @@ impl Session {
             seed: 1,
             settings,
         };
-        s.ctl.volume(s.settings.volume);
+        s.ctl.volume(loud(s.settings.volume));
         s.open_output();
         s
     }
@@ -282,7 +283,7 @@ impl Session {
 
     pub fn set_volume(&mut self, v: f32) {
         self.settings.volume = v.clamp(0.0, 1.0);
-        self.ctl.volume(self.settings.volume);
+        self.ctl.volume(loud(self.settings.volume));
     }
 
     /// Extra delay of the output in use, as measured.
@@ -347,6 +348,11 @@ impl Session {
             || self.mix_job.is_some()
             || self.pool.loading() > 0
             || self.audition.as_ref().is_some_and(|a| a.waiting || a.ctl.last.is_some_and(|r| r.playing))
+    }
+
+    /// Whether the picture of the mix is out of date and will be made again soon.
+    pub fn mix_due(&self) -> bool {
+        self.mixed.as_ref().is_none_or(|m| !Arc::ptr_eq(m, self.history.project()))
     }
 
     /// Hands a new graph to the audio thread when the project has changed.
@@ -617,6 +623,7 @@ impl Session {
                     self.open(&p);
                 }
             }
+            After::Sample => crate::demo::fill(self, &data_dir().join("sample")),
             After::Quit => {
                 let _ = std::fs::remove_file(auto_path());
                 self.quit = true;
@@ -889,7 +896,7 @@ impl Session {
         }
         self.pool.request(path);
         let (player, mut ctl) = player(RATE);
-        ctl.volume(self.settings.volume);
+        ctl.volume(loud(self.settings.volume));
         let player = Arc::new(Mutex::new(player));
         let id = self.output.as_ref().map(|o| o.info.id.clone());
         let output = if self.silent { None } else { Output::open(id.as_deref(), player.clone(), RATE, None).ok() };
@@ -1529,6 +1536,7 @@ impl Session {
             VideoWindow => self.view.video_window ^= true,
             Fullscreen => self.view.fullscreen ^= true,
             Shortcuts => self.view.shortcuts ^= true,
+            Sample => self.safely(After::Sample),
             About => self.view.about ^= true,
         }
     }
@@ -1667,6 +1675,11 @@ impl Session {
             None => self.toast("Add a sound folder first, on the left under Sounds."),
         }
     }
+}
+
+/// Half way on the slider sounds about half as loud, as in system volume controls.
+fn loud(slider: f32) -> f32 {
+    slider.clamp(0.0, 1.0).powi(3)
 }
 
 fn first_audio(p: &mut Project) -> Id {

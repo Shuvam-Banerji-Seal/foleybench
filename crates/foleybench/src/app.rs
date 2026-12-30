@@ -129,7 +129,11 @@ impl eframe::App for App {
         self.s.tick(held);
         if self.s.busy() {
             ctx.request_repaint();
-        } else if self.s.history.is_changed() || !self.s.toasts.is_empty() || self.s.levels.values().any(|l| l[0] + l[1] > 0.0) {
+        } else if self.s.mix_due()
+            || self.s.history.is_changed()
+            || !self.s.toasts.is_empty()
+            || self.s.levels.values().any(|l| l[0] + l[1] > 0.0)
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let title = format!("{}{} – Foleybench", if self.s.history.is_changed() { "• " } else { "" }, self.s.project().name);
@@ -277,7 +281,7 @@ fn bar(ui: &mut Ui, s: &mut Session, t: &Theme) {
                         &[Snap, Follow],
                     ],
                 );
-                add("Help", &[&[Shortcuts, About]]);
+                add("Help", &[&[Sample, Shortcuts], &[About]]);
             })
         });
         ui.separator();

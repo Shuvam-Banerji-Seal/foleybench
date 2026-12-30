@@ -94,7 +94,7 @@ impl Default for Settings {
             wave_db: false,
             wave_tint: true,
             device: None,
-            volume: 0.8,
+            volume: 1.0,
             delay: BTreeMap::new(),
             folders: vec![],
             liked: BTreeSet::new(),

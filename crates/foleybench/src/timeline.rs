@@ -94,6 +94,8 @@ pub struct View {
     pub pps: f64,
     pub scroll: f32,
     pub fit: bool,
+    /// The width everything was fitted to, until the view is moved by hand.
+    fitted: Option<f32>,
     pub drag: Option<Drag>,
     from: Pos2,
     targets: Vec<(Time, SnapTo)>,
@@ -127,6 +129,7 @@ impl Default for View {
             pps: 80.0,
             scroll: 0.0,
             fit: true,
+            fitted: None,
             drag: None,
             from: Pos2::ZERO,
             targets: vec![],
@@ -268,12 +271,14 @@ impl View {
         let t = self.t(x).secs();
         self.pps = (self.pps * by).clamp(0.5, 60_000.0);
         self.left = (t - (x - self.area.left()) as f64 / self.pps).max(0.0);
+        self.fitted = None;
     }
     pub fn show_range(&mut self, a: Time, b: Time) {
         let w = self.area.width() as f64;
         let len = (b - a).secs().max(0.01);
         self.pps = (w * 0.9 / len).clamp(0.5, 60_000.0);
         self.left = (a.secs() - w * 0.05 / self.pps).max(0.0);
+        self.fitted = None;
     }
 
     pub fn toggle_lanes(&mut self, t: Id) {
@@ -428,11 +433,12 @@ pub fn show(ui: &mut Ui, s: &mut Session, t: &Theme) {
     let top = full.top() + RULER + marks_height(&p) + motion;
     s.view.area = Rect::from_min_max(pos2(full.left() + HEAD, top), pos2(full.right(), full.bottom() - MASTER_ROW));
     let area = s.view.area;
-    if s.view.fit {
+    if s.view.fit || s.view.fitted.is_some_and(|w| (w - area.width()).abs() > 1.0) {
         let end = p.end().max(Time::from_secs(8.0));
         s.view.show_range(Time::ZERO, end);
         s.view.left = 0.0;
         s.view.fit = false;
+        s.view.fitted = Some(area.width());
     }
 
     let rows = s.view.rows(&p);
@@ -510,6 +516,9 @@ fn wheel(ui: &Ui, s: &mut Session, over: Rect, height: f32) {
         } else {
             v.scroll -= scroll.y;
             v.left -= scroll.x as f64 / v.pps;
+            if scroll.x != 0.0 {
+                v.fitted = None;
+            }
         }
     }
     s.view.scroll = s.view.scroll.clamp(0.0, (height - s.view.area.height()).max(0.0));

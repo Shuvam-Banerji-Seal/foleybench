@@ -26,6 +26,7 @@ Foleybench puts sound to motion graphics.
   foleybench inspect PROJECT             what is in a project
   foleybench make SOUND -o FILE          make a sound; without a name, list them
       --seconds N --pitch 0..1 --bright 0..1 --peak 0..1 --room 0..1 --seed N
+  foleybench demo FOLDER                 write a sample project
   foleybench outputs                     list sound outputs
   foleybench play FILE [--output ID] [--volume PERCENT]
   foleybench --version | --help
@@ -69,7 +70,7 @@ pub fn run() -> ExitCode {
             println!("foleybench {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "outputs" | "play")) => {
+        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "demo" | "outputs" | "play")) => {
             let c = c.to_string();
             a.remove(0);
             command(&c, Args(a))
@@ -238,6 +239,16 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
                 println!("{}", show(&l));
             }
             println!("{}: {secs:.1} s of sound in {:.1} s", out.display(), began.elapsed().as_secs_f64());
+            Ok(())
+        }
+        "demo" => {
+            a.end(1)?;
+            let dir = std::path::absolute(a.file()?).map_err(|e| e.to_string())?;
+            let mut s = crate::session::Session::new(Settings::default(), true, Arc::new(|| ()));
+            crate::demo::fill(&mut s, &dir.join("sounds"));
+            let file = dir.join("Logo reveal.foley");
+            save(s.project(), &file).map_err(|e| e.to_string())?;
+            println!("{}", file.display());
             Ok(())
         }
         "play" => {
