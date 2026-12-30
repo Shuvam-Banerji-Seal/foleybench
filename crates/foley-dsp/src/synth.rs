@@ -79,6 +79,17 @@ fn arc(x: f32, peak: f32, up: f32, down: f32) -> f32 {
     (y * std::f32::consts::FRAC_PI_2).sin()
 }
 
+/// The pitch of something passing: it climbs to `top` at `peak`, then falls
+/// faster and ends lower than it began.
+fn pass(x: f32, peak: f32, from: f32, top: f32, to: f32) -> f32 {
+    let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+    if x < peak {
+        from * (top / from).powf(smooth(x / peak).powf(1.4))
+    } else {
+        top * (to / top).powf(smooth((x - peak) / (1.0 - peak).max(1e-3)).powf(0.75))
+    }
+}
+
 fn lerp(a: f32, b: f32, x: f32) -> f32 {
     a + (b - a) * x
 }
@@ -120,18 +131,26 @@ impl Maker {
     fn noise(&mut self, q: f32, sweep: f32, tone: impl Fn(f32) -> f32, level: impl Fn(f32) -> f32) {
         for side in 0..2 {
             let mut pink = Pink([0.0; 3], Rng::new(self.rng.bits()));
-            let mut s = [Svf::default(); 2];
+            let mut s = [Svf::default(); 4];
+            // Air is never steady: a slow, uneven flutter.
+            let (f1, f2, p1, p2) = (5.0 + 4.0 * self.rng.unit(), 11.0 + 6.0 * self.rng.unit(), self.rng.unit(), self.rng.unit());
             let n = self.n;
             let out = if side == 0 { &mut self.l } else { &mut self.r };
-            let mut c = Coef::default();
+            let (mut c, mut hp) = (Coef::default(), Coef::default());
             for (i, o) in out.iter_mut().enumerate() {
                 let x = i as f32 / n as f32;
                 if i % 16 == 0 {
                     c = Coef::new(Kind::BandPass, tone(x), q, 0.0, self.rate);
+                    // Without this the lows stay put and hide the movement.
+                    hp = Coef::new(Kind::HighPass, tone(x) * 0.5, 0.7, 0.0, self.rate);
                 }
                 let v = pink.next();
                 let y = s[0].next(&c, v);
-                let y = y * 0.7 + s[1].next(&c, y) * 0.6;
+                let y = y * 0.5 + s[1].next(&c, y) * 0.8;
+                let y = s[2].next(&hp, y);
+                let y = s[3].next(&hp, y);
+                let t = i as f32 / self.rate;
+                let y = y * (1.0 + 0.16 * ((t * f1 + p1) * TAU).sin() + 0.09 * ((t * f2 + p2) * TAU).sin());
                 let pan = (x * 2.0 - 1.0) * sweep * if side == 0 { -1.0 } else { 1.0 };
                 *o += y * level(x) * (0.5 + 0.5 * pan).max(0.0).sqrt() * 1.6;
             }
@@ -214,18 +233,24 @@ pub fn make(p: &Recipe, rate: u32) -> Stereo {
     use Sound::*;
     match p.kind {
         Whoosh | Swish | Air | Heavy => {
-            let base = 650.0 * shift * wob;
-            let q = match p.kind {
-                Swish => 1.6,
-                Air => 0.6,
-                Heavy => 1.0,
-                _ => 1.2,
+            let (from, q) = match p.kind {
+                Swish => (700.0, 1.5),
+                Air => (900.0, 0.8),
+                Heavy => (170.0, 1.3),
+                _ => (320.0, 1.5),
             };
-            m.noise(q, p.sweep, |x| base * (1.0 + 3.0 * bright * arc(x, peak, 1.3, 1.0)), |x| arc(x, peak, 2.6, 2.0));
-            m.noise(2.5, p.sweep, |x| base * 0.35 * (1.0 + 1.5 * arc(x, peak, 1.5, 1.2)), |x| arc(x, peak, 3.5, 2.4) * 0.9);
+            let from = from * shift * wob;
+            let top = (from * (1.7 + 2.1 * p.bright).exp2()).min(15_000.0);
+            m.noise(q, p.sweep, |x| pass(x, peak, from, top, from * 0.7), |x| arc(x, peak, 2.6, 1.8));
+            // A second, narrower band an octave below gives it a body.
+            m.noise(q * 2.2, p.sweep * 0.7, |x| pass(x, peak, from * 0.55, top * 0.45, from * 0.35), |x| arc(x, peak, 3.2, 2.0) * 0.8);
+            if p.kind == Air {
+                // Breath above everything.
+                m.noise(0.6, p.sweep, |x| pass(x, peak, 5_000.0, 11_000.0, 4_000.0), |x| arc(x, peak, 2.0, 1.5) * 0.35);
+            }
             if p.kind == Heavy {
-                let hz = 48.0 * shift.max(0.6);
-                m.add(0.0, 0.0, |t| (t * hz * TAU).sin() * 0.5 * arc(t / secs, peak, 3.0, 2.0));
+                let hz = 52.0 * shift.max(0.85);
+                m.add(0.0, 0.0, |t| (t * hz * TAU).sin() * 0.11 * arc(t / secs, peak, 3.0, 2.0));
             }
         }
         Riser | Downer => {
@@ -405,6 +430,17 @@ pub fn make(p: &Recipe, rate: u32) -> Stereo {
             }
         }
     }
+    // Struck things die away on their own time. The room may go on, the body may
+    // not stop on an edge.
+    if matches!(p.kind.group(), "Hits" | "Notices" | "Interface") || p.kind == Zap {
+        let from = n * 45 / 100;
+        for i in from..n {
+            let x = (i - from) as f32 / (n - from) as f32;
+            let g = (1.0 - x).powi(2) * (1.0 + 2.0 * x);
+            m.l[i] *= g;
+            m.r[i] *= g;
+        }
+    }
     // Nothing may start or stop on a jump.
     let edge = ((rate * 0.004) as usize).min(n / 4).max(1);
     let head = if p.peak < 0.02 { 8 } else { edge };
@@ -476,6 +512,32 @@ mod tests {
                 assert_eq!(make(&r, 48000).0, l, "{s:?}: not repeatable");
                 assert_ne!(make(&Recipe { seed: 2, ..r }, 48000).0, l, "{s:?}: seed does nothing");
             }
+        }
+    }
+
+    /// Where most of the energy lies around a moment, in hertz.
+    fn pitch_at(x: &[f32], at: f32) -> f32 {
+        let i = (x.len() as f32 * at) as usize;
+        features(&x[i.saturating_sub(1500)..(i + 1500).min(x.len())], 48000.0).bright
+    }
+
+    #[test]
+    fn a_whoosh_climbs_and_then_falls_lower() {
+        for k in [Sound::Whoosh, Sound::Swish, Sound::Heavy] {
+            let x = make(&Recipe { space: 0.0, sweep: 0.0, peak: 0.5, ..k.recipe() }, 48000).0;
+            let (a, b, c) = (pitch_at(&x, 0.18), pitch_at(&x, 0.5), pitch_at(&x, 0.88));
+            assert!(b > a * 2.0 && c < b * 0.5, "{k:?}: {a:.0}, {b:.0}, {c:.0} Hz");
+        }
+    }
+
+    #[test]
+    fn struck_sounds_have_died_away_when_they_end() {
+        for k in [Sound::Impact, Sound::Boom, Sound::Slam, Sound::Chime, Sound::Success, Sound::Zap] {
+            let x = make(&Recipe { space: 0.0, ..k.recipe() }, 48000).0;
+            let level = |r: std::ops::Range<usize>| (x[r.clone()].iter().map(|v| v * v).sum::<f32>() / r.len() as f32).sqrt();
+            let n = x.len();
+            let (end, start) = (level(n * 95 / 100..n), level(0..n / 4));
+            assert!(db(end / start) < -35.0, "{k:?}: still at {:.0} dB", db(end / start));
         }
     }
 

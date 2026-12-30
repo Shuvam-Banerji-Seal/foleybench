@@ -318,3 +318,95 @@ pub fn cuts(motion: &[f32]) -> Vec<usize> {
     }
     out
 }
+
+/// Something in the picture that asks for a sound.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The picture jumps to something else.
+    Cut { frame: usize },
+    /// Something travels: first frame, liveliest frame, last frame, and how
+    /// strong it is from 0 to 1.
+    Move { from: usize, top: usize, to: usize, size: f32 },
+    /// Something small appears.
+    Blip { frame: usize, size: f32 },
+}
+
+/// Reads the movement of a video as a list of moments. `fps` decides what
+/// counts as short.
+pub fn events(motion: &[f32], cuts: &[usize], fps: f64) -> Vec<Event> {
+    let mut m = motion.to_vec();
+    // A cut is not movement, so it takes the level of its neighbours.
+    for c in cuts {
+        if *c > 0 && *c + 1 < m.len() {
+            m[*c] = m[*c - 1].min(m[*c + 1]);
+        }
+    }
+    let smooth: Vec<f32> = (0..m.len())
+        .map(|i| {
+            m[i.saturating_sub(1)..(i + 2).min(m.len())].iter().sum::<f32>()
+                / (i + 2).min(m.len()).saturating_sub(i.saturating_sub(1)) as f32
+        })
+        .collect();
+    let top = smooth.iter().copied().fold(0.0, f32::max);
+    let mut out: Vec<Event> = cuts.iter().map(|c| Event::Cut { frame: *c }).collect();
+    if top < 0.002 {
+        return out;
+    }
+    // Busy pictures always move a little. Only what rises above that counts.
+    let mut sorted = smooth.clone();
+    sorted.sort_by(f32::total_cmp);
+    let calm = sorted[sorted.len() * 3 / 10];
+    let floor = calm + (top - calm) * 0.10;
+    let mut i = 0;
+    while i < smooth.len() {
+        if smooth[i] <= floor {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < smooth.len() && smooth[i] > floor && !(i > from && cuts.contains(&i)) {
+            i += 1;
+        }
+        let to = i.max(from + 1);
+        let best = (from..to).max_by(|a, b| smooth[*a].total_cmp(&smooth[*b])).unwrap_or(from);
+        let size = ((smooth[best] - calm) / (top - calm)).clamp(0.0, 1.0).sqrt();
+        let secs = (to - from) as f64 / fps;
+        if secs < 0.2 || size < 0.34 {
+            out.push(Event::Blip { frame: from, size });
+        } else {
+            out.push(Event::Move { from, top: best, to, size });
+        }
+        // What follows a cut directly belongs to the cut.
+        i = i.max(from + 1);
+    }
+    let near = (fps * 0.12) as usize;
+    let at = |e: &Event| match e {
+        Event::Cut { frame } | Event::Blip { frame, .. } => *frame,
+        Event::Move { top, .. } => *top,
+    };
+    let cut_list = cuts.to_vec();
+    out.retain(|e| matches!(e, Event::Cut { .. }) || !cut_list.iter().any(|c| (*c..=*c + near).contains(&at(e))));
+    out.sort_by_key(at);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_becomes_moments() {
+        let mut m = vec![0.002f32; 200];
+        // A sweep over 20 frames, a blip, and a cut.
+        (0..20).for_each(|i| m[40 + i] += 0.05 * (i as f32 / 19.0 * std::f32::consts::PI).sin());
+        m[100] += 0.012;
+        m[101] += 0.01;
+        m[150] = 0.4;
+        let e = events(&m, &cuts(&m), 30.0);
+        assert_eq!(e.len(), 3, "{e:?}");
+        assert!(matches!(e[0], Event::Move { top, size, .. } if (48..=52).contains(&top) && size > 0.9), "{e:?}");
+        assert!(matches!(e[1], Event::Blip { frame, .. } if (98..=101).contains(&frame)), "{e:?}");
+        assert_eq!(e[2], Event::Cut { frame: 150 });
+        assert!(events(&[0.0; 50], &[], 30.0).is_empty());
+    }
+}

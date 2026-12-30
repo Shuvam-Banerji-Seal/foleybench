@@ -69,6 +69,17 @@ fn main() {
     if want("empty") {
         shot("empty", [1180.0, 700.0], &|_| (), &|a| a.s.replace(foley_core::Project::default()));
     }
+    if want("draft") {
+        shot("draft", [1440.0, 860.0], &|_| (), &|a| {
+            let v = a.s.project().video.clone();
+            a.s.replace(foley_core::Project { video: v, ..Default::default() });
+            for _ in 0..200 {
+                a.s.tick(false);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            a.s.run(Action::Draft);
+        });
+    }
     if want("master") {
         shot("master", [1440.0, 860.0], &|_| (), &|a| {
             a.s.track = foley_core::MASTER;

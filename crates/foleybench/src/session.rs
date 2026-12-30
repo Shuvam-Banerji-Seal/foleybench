@@ -1625,6 +1625,7 @@ impl Session {
                 });
                 self.toast(format!("Marked {} cuts", cuts.len()));
             }
+            Draft => self.draft(),
             HitsToMarkers => {
                 if !self.need(1) {
                     return;
@@ -1922,6 +1923,96 @@ impl Session {
             }
         }
         Ok(out)
+    }
+
+    /// Proposes sounds for what happens in the video: impacts on cuts, whooshes
+    /// on movement, small sounds on small things. Everything lands on its own
+    /// tracks, ready to be changed or thrown away.
+    fn draft(&mut self) {
+        use foley_dsp::synth::{self, Recipe, Sound};
+        use foley_media::video::{Event, events};
+        let Some((v, st)) = self.project().video.clone().zip(self.video.as_ref()) else {
+            return self.toast("Add a video first.");
+        };
+        if st.motion.is_empty() {
+            return self.toast("The picture is still being read. Try again in a moment.");
+        }
+        let list = events(&st.motion, &st.cuts, v.fps.fps());
+        if list.is_empty() {
+            return self.toast("Nothing in this video moves enough to suggest a sound.");
+        }
+        let at = |f: usize| v.start + v.fps.at(f as i64);
+        let mut plan: Vec<(usize, Time, f32, Recipe)> = vec![];
+        self.seed += 1;
+        let mut rng = foley_dsp::Rng::new(self.seed * 104_729);
+        let mut small = 0;
+        for (i, e) in list.iter().enumerate() {
+            let seed = self.seed * 1000 + i as u64;
+            // Slightly different every time, like a hand would do it.
+            let mut near = |x: f32, by: f32| (x + rng.both() * by).clamp(0.02, 0.98);
+            match *e {
+                Event::Cut { frame } => {
+                    let r = Sound::Impact.recipe();
+                    plan.push((1, at(frame), -5.0, Recipe { seed, pitch: near(r.pitch, 0.06), bright: near(r.bright, 0.15), ..r }));
+                }
+                Event::Move { from, top, to, size } => {
+                    let (a, z) = (at(from), at(to));
+                    let secs = ((z - a).secs() as f32 * 1.15).clamp(0.25, 4.0);
+                    let peak = ((at(top) - a).secs() as f32 * 1.0 / secs + 0.05).clamp(0.12, 0.9);
+                    let kind = if secs > 1.6 && peak > 0.7 {
+                        Sound::Riser
+                    } else if size > 0.75 {
+                        Sound::Heavy
+                    } else if secs < 0.5 {
+                        Sound::Swish
+                    } else {
+                        Sound::Whoosh
+                    };
+                    let r = kind.recipe();
+                    let peak = if kind == Sound::Riser { 1.0 } else { peak };
+                    let start =
+                        if kind == Sound::Riser { at(top) - Time::from_secs(secs as f64) } else { a - Time::from_secs(secs as f64 * 0.05) };
+                    plan.push((
+                        0,
+                        start.max(Time::ZERO),
+                        -14.0 + 10.0 * size,
+                        Recipe { seed, secs, peak, pitch: near(r.pitch, 0.08), bright: near(r.bright, 0.12), ..r },
+                    ));
+                }
+                Event::Blip { frame, size } => {
+                    let kind = [Sound::Pop, Sound::Click, Sound::Bubble][small % 3];
+                    small += 1;
+                    let r = kind.recipe();
+                    plan.push((2, at(frame), -16.0 + 8.0 * size, Recipe { seed, pitch: near(r.pitch, 0.1), ..r }));
+                }
+            }
+        }
+        let dir = self.sound_dir().join("draft");
+        let mut made: Vec<(usize, Time, f32, Media)> = vec![];
+        for (row, t, db, r) in plan {
+            let (l, rr) = synth::make(&r, RATE);
+            match self.new_file(&dir, r.kind.name(), l, rr) {
+                Ok((_, m)) => made.push((row, t, db, m)),
+                Err(e) => return self.complain(e),
+            }
+        }
+        let n = made.len();
+        self.sel = self.history.edit("Draft sounds", |p| {
+            let mut rows = [None; 3];
+            let mut new = vec![];
+            for (row, t, db, m) in made {
+                let track =
+                    *rows[row].get_or_insert_with(|| p.add_track(["Draft movement", "Draft hits", "Draft details"][row], TrackKind::Audio));
+                let m = p.add_media(m);
+                if let Some(c) = p.place(track, m, t) {
+                    p.each_clip(&[c], |c| c.gain_db = db);
+                    new.push(c);
+                }
+            }
+            new
+        });
+        self.dirty = true;
+        self.toast(format!("Drafted {n} sounds on their own tracks. Undo removes them all."));
     }
 
     fn swap_similar(&mut self) {

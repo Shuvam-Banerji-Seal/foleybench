@@ -132,6 +132,7 @@ actions! {
     AddMarker "Add marker" "Mark" "Enter" "Asterisk Enter" "M Enter";
     AddRegion "Make a region from the selection" "Mark" "Shift+Enter" "=" "=";
     CutsToMarkers "Mark every cut in the video" "Mark" "" "=" "=";
+    Draft "Draft sounds from the picture" "Mark" "" "=" "=";
     HitsToMarkers "Mark every hit in the clip" "Mark" "" "=" "=";
     FindTempo "Find the tempo of the clip" "Mark" "" "=" "=";
     ClearMarkers "Remove all markers" "Mark" "" "=" "=";

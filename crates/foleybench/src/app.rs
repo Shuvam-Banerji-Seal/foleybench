@@ -287,7 +287,7 @@ fn menus(ui: &mut Ui, s: &mut Session) {
         ],
     );
     add("Track", &[&[AddTrack, AddBus, DuplicateTrack, DeleteTrack], &[MuteTrack, SoloTrack, ShowLanes, CloseGaps]]);
-    add("Mark", &[&[AddMarker, AddRegion, LoopSelection, LoopToggle], &[CutsToMarkers, HitsToMarkers, FindTempo], &[ClearMarkers]]);
+    add("Mark", &[&[AddMarker, AddRegion, LoopSelection, LoopToggle], &[Draft, CutsToMarkers, HitsToMarkers, FindTempo], &[ClearMarkers]]);
     add(
         "View",
         &[
@@ -545,6 +545,7 @@ fn picture(ui: &mut Ui, s: &mut Session, t: &Theme, tex: &mut Option<(usize, Pat
     }
     q.context_menu(|ui| {
         item(ui, s, Action::VideoWindow);
+        item(ui, s, Action::Draft);
         item(ui, s, Action::CutsToMarkers);
         if ui.button("Remove the video").clicked() {
             s.history.edit("Remove video", |p| p.video = None);
