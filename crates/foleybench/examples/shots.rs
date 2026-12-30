@@ -19,8 +19,12 @@ fn main() {
         let mut st = Settings::default();
         set(&mut st);
         let sounds = std::env::temp_dir().join("foleybench-demo");
-        let mut h =
-            Harness::builder().with_size(size).with_max_steps(400).wgpu().build_eframe(|cc| App::new(&cc.egui_ctx, st, true, vec![]));
+        let mut h = Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(std::env::var("SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0))
+            .with_max_steps(400)
+            .wgpu()
+            .build_eframe(|cc| App::new(&cc.egui_ctx, st, true, vec![]));
         demo::fill(&mut h.state_mut().s, &sounds);
         if let Some(v) = &video {
             h.state_mut().s.add_video(v);

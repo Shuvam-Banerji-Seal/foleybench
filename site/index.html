@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foleybench: put sound to motion graphics, on Linux</title>
+<meta name="description" content="A free audio editor for motion designers on Linux. Load your video, drop sounds on the hits, fade and balance them, and put the mix back into the video.">
+<meta property="og:title" content="Foleybench">
+<meta property="og:description" content="Put sound to motion graphics, on Linux. Free, and written in Rust.">
+<meta property="og:image" content="https://shuvam-banerji-seal.github.io/foleybench/img/share.png">
+<meta property="og:url" content="https://shuvam-banerji-seal.github.io/foleybench/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#12804f">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="head">
+  <nav class="bar" aria-label="Main">
+    <a class="brand" href="#"><img src="img/icon.svg" alt="" width="34" height="34">Foleybench</a>
+    <ul>
+      <li><a href="https://github.com/Shuvam-Banerji-Seal/foleybench/blob/main/docs/GUIDE.md">Guide</a></li>
+      <li><a href="https://github.com/Shuvam-Banerji-Seal/foleybench">Source code</a></li>
+      <li><a href="#install">Install</a></li>
+    </ul>
+  </nav>
+
+  <div class="open">
+    <div class="pitch">
+      <h1>Your animation is finished. It just can't be heard yet.</h1>
+      <p>Foleybench is a free audio editor for motion designers on Linux. Load your video, drop sounds on the hits, balance them, and put the mix back into the video.</p>
+      <p class="acts">
+        <a class="button" href="#install">Get Foleybench</a>
+        <span>Free, for Linux</span>
+      </p>
+    </div>
+
+    <section class="stage" aria-label="Try it: a short film and its four sound strips">
+      <div class="picture">
+        <video id="film" src="img/logo.mp4" poster="img/poster.webp" muted loop playsinline preload="auto" width="1280" height="720"></video>
+        <canvas id="cues" aria-hidden="true"></canvas>
+        <button id="play" class="play" type="button">Play it with sound</button>
+      </div>
+      <div class="strips" id="strips"></div>
+      <p class="hint" id="hint">This film was mixed in Foleybench. Every sound except the music came from its own sound maker. Click a strip to lift it out of the mix.</p>
+      <label class="cue"><input type="checkbox" id="streamers" checked> Show streamers, the diagonal lines foley artists follow to land on a hit</label>
+    </section>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wide">
+    <h2>Drop a sound where it should hit</h2>
+    <figure>
+      <img src="img/main.webp" width="1440" height="860" alt="The Foleybench window: a video preview above, and below it five tracks with clips, crossfades and volume lines. A lane under the ruler shows how much the picture moves.">
+      <figcaption>The green lane shows how much the picture moves, and white lines mark its cuts. Sounds snap to the cuts.</figcaption>
+    </figure>
+    <div class="three">
+      <div>
+        <h3>Cut and place</h3>
+        <p>Trim, ripple, roll, slip, slide and stretch. Clips that overlap crossfade by themselves. A clip laid over another hides it without cutting it. Undo goes back as far as you like.</p>
+      </div>
+      <div>
+        <h3>Line up the loudest moment</h3>
+        <p>A whoosh should peak on the hit and not start there. Switch on the target button, and sounds snap by their loudest moment.</p>
+      </div>
+      <div>
+        <h3>Shortcuts you already know</h3>
+        <p>Choose the set from After Effects or Premiere Pro, or change any of them. Ctrl+Shift+P finds every command by name.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="maker" aria-labelledby="maker">
+    <div class="narrow">
+      <h2 id="maker">No sound library yet? Make the sounds.</h2>
+      <p>Foleybench builds these from nothing, so there is no licence to check. Set the length, pitch, brightness and where it peaks, and press <em>Another</em> for a new take. Longer strips are longer sounds. Click to hear them.</p>
+    </div>
+    <div id="pads" class="pads"></div>
+  </section>
+
+  <section class="late" aria-labelledby="late">
+    <div class="narrow">
+      <h2 id="late">Your speaker is late. Foleybench knows by how much.</h2>
+      <p>Bluetooth speakers play sound long after the picture, and they don't tell the computer the whole delay. Foleybench plays a few chirps, listens with the microphone, and holds the picture back to match.</p>
+    </div>
+    <figure>
+      <svg viewBox="0 0 1000 330" role="img" aria-labelledby="chartname chartdesc">
+        <title id="chartname">Delay of two speakers, reported and measured</title>
+        <desc id="chartdesc">Laptop speakers: the system reports 43 milliseconds, the sound arrives after 46. Bluetooth soundbar: the system reports 153, the sound arrives after 248, nearly three video frames later.</desc>
+        <g class="frames" id="frames"></g>
+        <text x="0" y="78" class="who">Laptop speakers</text>
+        <rect x="0" y="92" width="155" height="26" class="told"/><rect x="155" y="92" width="11" height="26" class="real"/>
+        <text x="178" y="111" class="num">reported 43 ms, heard after 46 ms</text>
+        <text x="0" y="178" class="who">Bluetooth soundbar</text>
+        <rect x="0" y="192" width="551" height="26" class="told"/><rect x="551" y="192" width="342" height="26" class="real"/>
+        <text x="12" y="211" class="num light">reported 153 ms</text>
+        <text x="563" y="211" class="num light">heard after 248 ms</text>
+        <text x="0" y="318" class="axis">Each mark is one frame of a video at 30 frames per second</text>
+      </svg>
+      <figcaption>Measured on the computer Foleybench was written on. After measuring, a recording made along with the laptop speakers landed within 0.4 ms of the original, and one made with the soundbar within about 8 ms.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wide">
+    <h2>Mix with effects that are already there</h2>
+    <div class="side">
+      <img src="img/effects.webp" width="1160" height="760" loading="lazy" alt="Part of the window: tracks on the left, and on the right an equaliser with a curve to drag and knobs for the chosen band.">
+      <div>
+        <p>There are 25 effects, on clips, tracks, buses and the whole mix. Any knob can move over time.</p>
+        <ul class="list">
+          <li>Equaliser, filter and tone controls</li>
+          <li>Compressor that can listen to another track, limiter, gate, multiband, de-esser and transient shaper</li>
+          <li>Reverb, delay and stereo width</li>
+          <li>Saturation, bit crusher, and a speaker simulator for phones, radios and the next room</li>
+          <li>Chorus, flanger, phaser, tremolo, pitch shift, and a pass-by that bends pitch like a passing car</li>
+          <li>Noise reduction and hum removal</li>
+        </ul>
+        <p>The export meets the loudness that YouTube, podcasts or television ask for, and stays below the peak they allow. What you export is what you heard: both come from the same code, and a test compares them on every change.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wide">
+    <h2>Take it to the app you animate in</h2>
+    <p class="lead">Put the mix straight back into your video, with the picture untouched. Or move the arrangement itself. Volume here includes fades and crossfades.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="What each app receives">
+      <table>
+        <thead><tr><th scope="col">For</th><th scope="col">Places</th><th scope="col">Volume</th><th scope="col">Markers</th><th scope="col">Checked with</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">After Effects</th><td>yes</td><td>yes</td><td>yes</td><td>a stand-in only, not After Effects itself</td></tr>
+          <tr><th scope="row">DaVinci Resolve, Final Cut (FCPXML)</th><td>yes</td><td>yes</td><td>yes</td><td>the definition of the format</td></tr>
+          <tr><th scope="row">OpenTimelineIO, also reads it</th><td>yes</td><td class="no">no</td><td>yes</td><td>the official library</td></tr>
+          <tr><th scope="row">Blender</th><td>yes</td><td>yes</td><td>yes</td><td>not run in Blender yet</td></tr>
+          <tr><th scope="row">REAPER</th><td>yes</td><td>yes</td><td>yes</td><td>not opened in REAPER yet</td></tr>
+          <tr><th scope="row">Shotcut, Kdenlive (MLT)</th><td>yes</td><td>yes</td><td class="no">no</td><td>not opened in them yet</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="lead">It also turns sound into keyframes: volume, lows, mids and highs per frame, for After Effects, Blender, CSS or JSON. If you use one of the apps above, <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/issues">tell us how the import went</a>.</p>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="get">
+    <h2 id="get">Install</h2>
+    <div class="ways">
+      <div>
+        <h3>Debian and Ubuntu 24.04 or later</h3>
+        <p>Download the <code>.deb</code> file from the <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest">latest release</a>, then:</p>
+        <pre><code>sudo apt install ./foleybench_*_amd64.deb</code></pre>
+      </div>
+      <div>
+        <h3>Arch, Fedora and others</h3>
+        <p>Download the <code>.tar.gz</code> file from the <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest">latest release</a>, then:</p>
+        <pre><code>tar xf foleybench-*-x86_64-linux.tar.gz
+cd foleybench-*/ && ./install.sh</code></pre>
+      </div>
+      <div>
+        <h3>From source</h3>
+        <p>Needs Rust 1.95, Clang, and the headers of ALSA and PipeWire.</p>
+        <pre><code>git clone https://github.com/Shuvam-Banerji-Seal/foleybench
+cd foleybench && cargo build --release && ./install.sh</code></pre>
+      </div>
+    </div>
+    <p>You need a graphics driver with Vulkan or OpenGL. Install <code>ffmpeg</code> for video and for MP3, AAC, FLAC and Opus export.</p>
+  </section>
+</main>
+
+<footer class="tail">
+  <div>
+    <p class="end">End of reel</p>
+    <p>Foleybench works offline, has no account, and collects nothing. It is free software under the <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/blob/main/LICENSE">MIT licence</a>, by <a href="https://shuvam-banerji-seal.github.io/">Shuvam Banerji Seal</a>.</p>
+    <p>After Effects and Premiere Pro are trademarks of Adobe, which has nothing to do with this project.</p>
+  </div>
+</footer>
+<script src="data.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
