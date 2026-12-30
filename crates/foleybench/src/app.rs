@@ -293,7 +293,7 @@ fn menus(ui: &mut Ui, s: &mut Session) {
         &[
             &[ZoomIn, ZoomOut, ZoomFit, ZoomSelection],
             &[ShowLeft, ShowRight, ShowMixer, ShowVideo, VideoWindow, Fullscreen],
-            &[Snap, Follow],
+            &[Spectrogram, Snap, Follow],
         ],
     );
     add("Help", &[&[Sample, Shortcuts], &[About]]);

@@ -279,7 +279,7 @@ pub fn make(p: &Recipe, rate: u32) -> Stereo {
         }
         Impact | Boom | Thud | Slam => {
             let d = secs * 0.28;
-            let low = 52.0 * shift.sqrt().max(0.6) * wob;
+            let low = 58.0 * shift.sqrt().max(0.62) * wob;
             m.slide(0.0, low * 4.5, low, 0.03, d, 1.0);
             m.burst(0.0, 1800.0 * bright, 0.6, 0.02 + 0.02 * p.bright, 0.9);
             m.burst(0.004, 320.0 * shift, 0.8, d * 0.4, 0.7);
@@ -287,7 +287,8 @@ pub fn make(p: &Recipe, rate: u32) -> Stereo {
                 m.struck(0.002, 190.0 * shift, &[1.0, 1.59, 2.14, 2.3, 2.65, 2.92, 3.5, 4.06, 5.4, 6.8], secs * 0.35, 0.45);
             }
             if p.kind == Boom {
-                m.slide(0.01, low * 1.6, low * 0.55, 0.5, secs * 0.4, 0.8);
+                // Lower than this, most speakers stay silent and only headroom is lost.
+                m.slide(0.01, low * 1.7, (low * 0.6).max(36.0), 0.5, secs * 0.4, 0.8);
             }
             m.effect("saturate", &[("drive", 9.0)], 0.8);
         }

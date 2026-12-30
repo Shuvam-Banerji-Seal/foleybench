@@ -101,6 +101,7 @@ pub fn build(steps: &[Step]) -> Vec<Effect> {
         mix: *mix,
         params: set.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
         side: None,
+        file: None,
     };
     steps.iter().map(one).collect()
 }

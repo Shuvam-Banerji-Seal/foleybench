@@ -147,6 +147,7 @@ pub fn fill(s: &mut Session, dir: &Path) {
                 on: true,
                 mix: 1.0,
                 side: None,
+                file: None,
                 params: [("g3".to_string(), -3.5), ("f3".to_string(), 320.0), ("g7".to_string(), 2.5)].into(),
             })
         });

@@ -258,6 +258,9 @@ pub struct Effect {
     /// Track that drives a compressor or gate, if not its own input.
     #[serde(default)]
     pub side: Option<Id>,
+    /// A file the effect needs, such as the echo of a room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -418,6 +421,17 @@ impl Project {
         if let Some(v) = &mut self.video {
             f(&mut v.path);
         }
+        let files = |t: &mut Arc<Track>, f: &mut dyn FnMut(&mut PathBuf)| {
+            if t.effects.iter().chain(t.clips.iter().flat_map(|c| &c.effects)).all(|e| e.file.is_none()) {
+                return;
+            }
+            let t = Arc::make_mut(t);
+            t.effects.iter_mut().filter_map(|e| e.file.as_mut()).for_each(&mut *f);
+            for c in &mut t.clips {
+                Arc::make_mut(c).effects.iter_mut().filter_map(|e| e.file.as_mut()).for_each(&mut *f);
+            }
+        };
+        self.tracks.iter_mut().chain([&mut self.master]).for_each(|t| files(t, &mut f));
     }
 
     /// Whether sending `from` into `to` would feed a bus back into itself.

@@ -156,6 +156,7 @@ actions! {
     ZoomFit "Fit everything" "View" "F Ctrl+0" "Shift+Semicolon F" "Backslash F";
     ZoomSelection "Fit the selection" "View" "Z" "=" "=";
     Snap "Snapping on or off" "View" "Shift+N" "=" "S";
+    Spectrogram "Spectrogram instead of waveform" "View" "Shift+A" "=" "=";
     Follow "Follow the playhead" "View" "Shift+F" "=" "=";
     ShowMixer "Mixer" "View" "F3" "=" "=";
     ShowVideo "Video" "View" "F4" "=" "=";

@@ -57,6 +57,8 @@ pub struct Settings {
     pub back_to_start: bool,
     pub wave_db: bool,
     pub wave_tint: bool,
+    /// Spectrograms instead of waveforms.
+    pub spectrum: bool,
     pub device: Option<String>,
     /// The microphone, or the system's default.
     pub input: Option<String>,
@@ -95,6 +97,7 @@ impl Default for Settings {
             back_to_start: false,
             wave_db: false,
             wave_tint: true,
+            spectrum: false,
             device: None,
             input: None,
             volume: 1.0,

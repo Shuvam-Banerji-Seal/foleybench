@@ -244,6 +244,47 @@ fn clip_effects_come_before_the_fade_and_ring_on_after_the_end() {
     assert!(r.get(52000..60000).is_none_or(|x| rms(x) < 1e-4), "a faded clip still echoes");
 }
 
+#[test]
+fn a_recorded_space_can_be_used_and_changed_while_playing() {
+    let mut lab = Lab::new();
+    let mut click = vec![0.0; 24000];
+    click[4800] = 0.8;
+    let m = lab.sound("click", click);
+    let mut echo = vec![0.0; 24000];
+    (echo[0], echo[12000]) = (0.5, 0.5);
+    lab.sound("echo", echo);
+    let t = lab.track(0);
+    lab.p.place(t, m, Time::ZERO);
+    let id = lab.p.add_effect(edit::Rack::Track(t), "convolve");
+    lab.p.with_track(t, |t| {
+        t.effects[0].file = Some("/echo".into());
+        t.effects[0].params.insert("space".into(), 0.0);
+    });
+    let r = lab.render(Render::default()).l;
+    let loud: Vec<usize> = (0..r.len()).filter(|i| r[*i].abs() > 0.1).collect();
+    assert!(loud.contains(&4800) && loud.contains(&16800), "{loud:?}");
+    // Another space while the same effect is running needs a new echo.
+    let mut b = Builder::default();
+    let (mut player, mut ctl) = player(RATE);
+    ctl.send(b.build(&lab.p, &mut lab.pool, true).0);
+    ctl.play(0);
+    let mut buf = vec![0f32; 2048];
+    player.fill(&mut buf, 2, Duration::ZERO);
+    lab.p.with_track(t, |t| {
+        assert_eq!(t.effects[0].id, id);
+        t.effects[0].params.insert("space".into(), 3.0);
+    });
+    assert!(ctl.ready());
+    ctl.send(b.build(&lab.p, &mut lab.pool, false).0);
+    ctl.seek(0);
+    let mut out: Vec<f32> = vec![];
+    for _ in 0..60 {
+        assert_no_alloc::assert_no_alloc(|| player.fill(&mut buf, 2, Duration::ZERO));
+        out.extend(buf.iter().step_by(2));
+    }
+    assert!(rms(&out[30000..50000]) > 1e-4, "the stairwell does not ring");
+}
+
 /// A project that uses a bit of everything.
 fn busy() -> Lab {
     let mut lab = Lab::new();

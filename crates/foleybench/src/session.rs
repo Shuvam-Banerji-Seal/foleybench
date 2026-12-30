@@ -78,6 +78,7 @@ pub enum Picked {
     Collect(PathBuf),
     Relink(PathBuf),
     Video(PathBuf),
+    Echo(Rack, Id, PathBuf),
 }
 
 /// The finished mix, drawn on the master row.
@@ -772,6 +773,15 @@ impl Session {
                 Picked::Collect(p) => self.collect(&p),
                 Picked::Relink(p) => self.relink(&p),
                 Picked::Video(p) => self.replace_video(&p),
+                Picked::Echo(place, id, path) => {
+                    self.pool.request(&path);
+                    self.history.edit("Load a space", |p| {
+                        if let Some(e) = p.rack_mut(place).and_then(|r| r.iter_mut().find(|e| e.id == id)) {
+                            e.file = Some(path);
+                            e.params.insert("space".into(), 0.0);
+                        }
+                    });
+                }
                 // The export window picks these up itself.
                 Picked::Export(p) => self.view.export_to = Some(p),
             }
@@ -1416,6 +1426,11 @@ impl Session {
         }
     }
 
+    /// Draws the window again, from any thread.
+    pub fn waker(&self) -> Wake {
+        self.wake.clone()
+    }
+
     pub fn source(&self, c: &Clip) -> Option<&Arc<Source>> {
         self.pool.get(&self.project().media.get(&c.media)?.path)
     }
@@ -1895,6 +1910,7 @@ impl Session {
                 }
             }
             Snap => self.settings.snap ^= true,
+            Spectrogram => self.settings.spectrum ^= true,
             Follow => {
                 use crate::settings::Follow as F;
                 self.settings.follow = match self.settings.follow {

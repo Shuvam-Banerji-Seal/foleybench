@@ -133,6 +133,7 @@ struct Delay {
     bpm: f32,
     time: Smooth,
     k: f32,
+    phase: f32,
     line: [Line; 2],
     lp: [Pole; 2],
     hp: [Pole; 2],
@@ -146,6 +147,7 @@ fn delay_new(rate: f32) -> Box<dyn Fx> {
         bpm: 120.0,
         time: Smooth::new(1000.0),
         k: smooth_k(70.0, rate),
+        phase: 0.0,
         line: [Line::new(n), Line::new(n)],
         lp: Default::default(),
         hp: Default::default(),
@@ -170,11 +172,15 @@ impl Fx for Delay {
         self.update();
     }
     fn run(&mut self, l: &mut [f32], r: &mut [f32], _: Side) {
-        let [_, _, feedback, cross, low, high, _] = self.v;
+        let [_, _, feedback, cross, low, high, drift] = self.v;
         let (hp, lp) = (pole_k(low, self.rate), pole_k(high, self.rate));
         for (a, b) in l.iter_mut().zip(r.iter_mut()) {
             let t = self.time.next(self.k);
-            let mut e = [self.line[0].read(t), self.line[1].read(t)];
+            // Slow and fast unevenness of a worn tape machine.
+            self.phase = (self.phase + 0.7 / self.rate).fract();
+            let wow = ((self.phase * TAU).sin() + 0.35 * (self.phase * 9.0 * TAU).sin()) * drift * 0.0016 * self.rate;
+            let (t0, t1) = ((t + wow).max(2.0), (t - wow * 0.8).max(2.0));
+            let mut e = [self.line[0].read(t0), self.line[1].read(t1)];
             for (ch, e) in e.iter_mut().enumerate() {
                 *e = self.lp[ch].low(*e, lp);
                 *e -= self.hp[ch].low(*e, hp);
@@ -277,12 +283,13 @@ pub(crate) fn specs() -> Vec<Spec> {
                 p("cross", "Ping-pong", 0.0, 1.0, 0.0, Percent),
                 p("low", "Low cut", 20.0, 2000.0, 100.0, Hz).log(),
                 p("high", "High cut", 500.0, 20000.0, 7000.0, Hz).log(),
-                p("spare", "Drift", 0.0, 1.0, 0.0, Percent),
+                p("drift", "Tape drift", 0.0, 1.0, 0.0, Percent),
             ],
             presets: &[
                 ("Slap", &[("time", 95.0), ("feedback", 0.0)]),
                 ("Bounce", &[("sync", 4.0), ("cross", 1.0), ("feedback", 0.5)]),
                 ("Distant", &[("time", 480.0), ("feedback", 0.6), ("high", 2200.0), ("low", 300.0)]),
+                ("Worn tape", &[("time", 380.0), ("feedback", 0.55), ("high", 3200.0), ("drift", 0.7)]),
             ],
             side: false,
             make: delay_new,

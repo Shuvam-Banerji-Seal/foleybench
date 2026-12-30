@@ -196,7 +196,28 @@ fn card(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'
                 filter_view(ui, t, e, sp);
                 knobs(ui, s, t, place, e, sp, |_| true);
             }
-            _ => knobs(ui, s, t, place, e, sp, |id| id != "spare"),
+            "convolve" => {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Load a recording…")
+                        .on_hover_text("An impulse response: a recording of a clap or a sweep in a real place, as a sound file")
+                        .clicked()
+                    {
+                        let id = e.id;
+                        s.pick(move |d| {
+                            d.set_title("Echo of a space")
+                                .add_filter("Sound", foley_media::AUDIO)
+                                .pick_file()
+                                .map(|p| crate::session::Picked::Echo(place, id, p))
+                        });
+                    }
+                    if let Some(f) = &e.file {
+                        ui.label(egui::RichText::new(f.file_stem().unwrap_or_default().to_string_lossy()).color(t.dim).size(11.0));
+                    }
+                });
+                knobs(ui, s, t, place, e, sp, |_| true);
+            }
+            _ => knobs(ui, s, t, place, e, sp, |_| true),
         }
     });
     ui.add_space(3.0);

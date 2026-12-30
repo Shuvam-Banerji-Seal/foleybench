@@ -3,7 +3,7 @@
 
 use crate::{MediaError, decode};
 use foley_dsp::{
-    analysis::{Features, Peaks, features, hits},
+    analysis::{Features, Peaks, Picture, features, hits},
     resample::resample,
     stretch,
 };
@@ -53,6 +53,8 @@ pub struct Source {
     pub original_rate: u32,
     pub original_channels: u32,
     hits: OnceLock<Vec<usize>>,
+    picture: OnceLock<Picture>,
+    drawing: std::sync::atomic::AtomicBool,
 }
 
 impl Source {
@@ -63,7 +65,16 @@ impl Source {
             peaks.push(Peaks::new(r, rate));
         }
         let features = features(&pcm.l, rate);
-        Source { pcm, peaks, features, original_rate, original_channels, hits: OnceLock::new() }
+        Source {
+            pcm,
+            peaks,
+            features,
+            original_rate,
+            original_channels,
+            hits: OnceLock::new(),
+            picture: OnceLock::new(),
+            drawing: Default::default(),
+        }
     }
 
     pub fn load(path: &Path, rate: u32) -> Result<Self, MediaError> {
@@ -90,6 +101,22 @@ impl Source {
     /// Where something starts, found the first time it is asked for.
     pub fn hits(&self) -> &[usize] {
         self.hits.get_or_init(|| hits(&self.pcm.mono(), self.pcm.rate as f32, 0.55))
+    }
+
+    /// The spectrogram. The first call starts drawing it in the background and
+    /// returns nothing; `done` is called when it is there.
+    pub fn picture(self: &Arc<Self>, done: impl FnOnce() + Send + 'static) -> Option<&Picture> {
+        if let Some(p) = self.picture.get() {
+            return Some(p);
+        }
+        if !self.drawing.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                me.picture.get_or_init(|| Picture::new(&me.pcm.mono(), me.pcm.rate as f32));
+                done();
+            });
+        }
+        None
     }
 
     /// The loudest moment, in samples.

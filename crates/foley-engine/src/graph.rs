@@ -46,6 +46,8 @@ impl Meter {
 pub(crate) struct Unit {
     pub id: Id,
     pub kind: &'static str,
+    /// Differs when the effect cannot simply go on, because its file changed.
+    pub tag: u64,
     /// Empty in a new graph when the old one already has this effect running.
     pub slot: Option<Box<Slot>>,
     pub vals: Vec<f32>,
@@ -169,7 +171,7 @@ impl Graph {
     pub fn adopt(&mut self, old: &mut Graph) {
         fn units(new: &mut [Unit], old: &mut [Unit]) {
             for u in new {
-                if let Some(o) = old.iter_mut().find(|o| o.id == u.id && o.kind == u.kind && o.slot.is_some()) {
+                if let Some(o) = old.iter_mut().find(|o| o.id == u.id && o.kind == u.kind && o.tag == u.tag && o.slot.is_some()) {
                     std::mem::swap(&mut u.slot, &mut o.slot);
                 }
             }

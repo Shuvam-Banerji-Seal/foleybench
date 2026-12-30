@@ -545,6 +545,7 @@ impl Dialogs {
                 });
                 ui.checkbox(&mut s.settings.calm, "Less movement");
                 ui.checkbox(&mut s.settings.wave_tint, "Colour waveforms by pitch: warm is low, blue is high");
+                ui.checkbox(&mut s.settings.spectrum, "Show spectrograms: pitch upwards, brightness for level");
                 ui.checkbox(&mut s.settings.wave_db, "Draw waveforms in decibels, so quiet parts are easier to see");
                 section(ui, t, "Time");
                 ui.horizontal_wrapped(|ui| {

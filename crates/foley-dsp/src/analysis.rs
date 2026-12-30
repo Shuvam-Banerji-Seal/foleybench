@@ -299,6 +299,61 @@ pub fn silences(x: &[f32], rate: f32, floor_db: f32, shortest: f32) -> Vec<(usiz
     out
 }
 
+/// A picture of a whole sound: time to the right, pitch upwards.
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    /// Row by row from the top. 0 is silent, 255 is full level.
+    pub px: Vec<u8>,
+}
+
+impl Picture {
+    pub const LOW: f32 = 40.0;
+    pub const HIGH: f32 = 18_000.0;
+
+    pub fn new(x: &[f32], rate: f32) -> Self {
+        const N: usize = 2048;
+        let height = 128;
+        let hop = (x.len() / 3000).max(384);
+        let width = (x.len() / hop).max(1);
+        let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()).collect();
+        let edge = |row: usize| Self::LOW * (Self::HIGH / Self::LOW).powf(1.0 - row as f32 / height as f32) * N as f32 / rate;
+        let mut columns = vec![0u8; width * height];
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).max(1);
+        let part = width.div_ceil(cores).max(1);
+        std::thread::scope(|s| {
+            for (k, out) in columns.chunks_mut(part * height).enumerate() {
+                let (window, edge) = (&window, &edge);
+                s.spawn(move || {
+                    let fft = RealFftPlanner::<f32>::new().plan_fft_forward(N);
+                    let (mut buf, mut spec) = (fft.make_input_vec(), fft.make_output_vec());
+                    for (c, col) in out.chunks_mut(height).enumerate() {
+                        let mid = (k * part + c) as i64 * hop as i64 + hop as i64 / 2;
+                        for (i, b) in buf.iter_mut().enumerate() {
+                            let at = mid + i as i64 - N as i64 / 2;
+                            *b = usize::try_from(at).ok().and_then(|a| x.get(a)).copied().unwrap_or(0.0) * window[i];
+                        }
+                        let _ = fft.process(&mut buf, &mut spec);
+                        for (row, px) in col.iter_mut().enumerate() {
+                            let (hi, lo) = (edge(row), edge(row + 1));
+                            let (i, j) = (lo as usize, (hi.ceil() as usize).max(lo as usize + 1).min(spec.len()));
+                            let power = spec[i.min(j - 1)..j].iter().map(|c| c.norm_sqr()).fold(0.0, f32::max);
+                            // Higher sounds carry less energy, so they are lifted a little.
+                            let level = db(power.sqrt() * 4.0 / N as f32) + 3.0 * (hi * rate / N as f32 / 1000.0).log2().clamp(-2.0, 4.0);
+                            *px = ((level + 84.0) / 78.0 * 255.0).clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                });
+            }
+        });
+        let mut px = vec![0u8; width * height];
+        for (x, col) in columns.chunks(height).enumerate() {
+            col.iter().enumerate().for_each(|(y, v)| px[y * width + x] = *v);
+        }
+        Picture { width, height, px }
+    }
+}
+
 /// A running spectrum for the display, in decibels on a musical scale.
 pub struct Spectrum {
     fft: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
@@ -415,6 +470,19 @@ mod tests {
         let s = silences(&x, 48000.0, -50.0, 0.2);
         assert_eq!(s.len(), 1);
         assert!(s[0].0.abs_diff(48000) < 500 && s[0].1.abs_diff(72000) < 500);
+    }
+
+    #[test]
+    fn the_picture_shows_pitch_and_time() {
+        let x = [vec![0.0; 24000], sine(1000.0, 0.5, 24000)].concat();
+        let p = Picture::new(&x, 48000.0);
+        let at = |x: f32| {
+            let c = (p.width as f32 * x) as usize;
+            (0..p.height).map(|y| p.px[y * p.width + c]).enumerate().max_by_key(|v| v.1).unwrap()
+        };
+        assert!(at(0.2).1 < 5);
+        let row = p.height as f32 * (1.0 - (1000.0f32 / Picture::LOW).ln() / (Picture::HIGH / Picture::LOW).ln());
+        assert!((at(0.8).0 as f32 - row).abs() < 2.5, "{} instead of {row}", at(0.8).0);
     }
 
     #[test]

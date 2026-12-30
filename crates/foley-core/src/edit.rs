@@ -660,7 +660,7 @@ impl Project {
 
     pub fn add_effect(&mut self, place: Rack, kind: &str) -> Id {
         let id = self.new_id();
-        let e = Effect { id, kind: kind.into(), on: true, mix: 1.0, params: Default::default(), side: None };
+        let e = Effect { id, kind: kind.into(), on: true, mix: 1.0, params: Default::default(), side: None, file: None };
         if let Some(r) = self.rack_mut(place) {
             r.push(e);
         }

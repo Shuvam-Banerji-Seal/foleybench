@@ -5,12 +5,14 @@
 
 pub mod analysis;
 pub mod color;
+pub mod convolve;
 pub mod dynamics;
 pub mod filter;
 pub mod motion;
 pub mod rack;
 pub mod repair;
 pub mod resample;
+pub mod restore;
 pub mod space;
 pub mod stretch;
 pub mod synth;
@@ -44,6 +46,9 @@ pub trait Fx: Send {
         0.0
     }
     fn tempo(&mut self, _bpm: f32) {}
+    /// Gives a convolution the echo of its space. Allocates, so it is called
+    /// before the effect reaches the audio thread.
+    fn impulse(&mut self, _l: &[f32], _r: &[f32]) {}
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -178,9 +183,11 @@ static SPECS: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     let mut v = filter::specs();
     v.extend(dynamics::specs());
     v.extend(space::specs());
+    v.extend(convolve::specs());
     v.extend(color::specs());
     v.extend(motion::specs());
     v.extend(repair::specs());
+    v.extend(restore::specs());
     v
 });
 

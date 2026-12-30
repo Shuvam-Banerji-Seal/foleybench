@@ -108,6 +108,8 @@ pub struct View {
     pub area: Rect,
     /// Where files from another program are held over the window.
     pub drop_at: Option<Pos2>,
+    /// Spectrograms on the graphics card, by file, and for which look.
+    pictures: std::cell::RefCell<std::collections::HashMap<PathBuf, (bool, egui::TextureHandle)>>,
     menu: (Hit, Time),
     pub rename: Option<(Id, String)>,
     pub rename_mark: Option<(Id, String)>,
@@ -142,6 +144,7 @@ impl Default for View {
             lanes: BTreeSet::new(),
             area: Rect::from_min_size(Pos2::ZERO, vec2(900.0, 300.0)),
             drop_at: None,
+            pictures: Default::default(),
             menu: (Hit::Nothing, Time::ZERO),
             rename: None,
             rename_mark: None,
@@ -655,6 +658,7 @@ fn draw_clip(
         pt.rect_filled(strip, CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, dim(mix(t.deep, color, if t.dark { 0.7 } else { 0.95 })));
     }
     match s.source(c) {
+        Some(src) if s.settings.spectrum && b.height() > 24.0 && spectrogram(pt, s, t, c, g, src, b, heard) => {}
         Some(src) => wave(pt, s, t, c, g, src, b.shrink2(vec2(0.0, 1.0)), heard),
         None => {
             let path = s.project().media.get(&c.media).map(|m| m.path.clone()).unwrap_or_default();
@@ -774,6 +778,58 @@ fn draw_clip(
             pt.rect(at, 2, t.text, Stroke::new(1.0, t.deep), StrokeKind::Outside);
         }
     }
+}
+
+/// Draws the pitch content of a clip. Returns false while it is being made.
+#[allow(clippy::too_many_arguments)]
+fn spectrogram(pt: &Painter, s: &Session, t: &Theme, c: &Clip, g: &Gate, src: &Arc<Source>, b: Rect, heard: bool) -> bool {
+    let wake = s.waker();
+    let Some(p) = src.picture(move || wake()) else { return false };
+    let Some(path) = s.project().media.get(&c.media).map(|m| m.path.clone()) else { return false };
+    let mut all = s.view.pictures.borrow_mut();
+    if all.get(&path).is_none_or(|x| x.0 != t.dark) {
+        let steps = if t.dark {
+            [t.deep, mix(t.deep, t.bad, 0.55), t.accent, Color32::WHITE]
+        } else {
+            [Color32::WHITE, mix(Color32::WHITE, t.accent, 0.5), t.bad, Color32::BLACK]
+        };
+        let ink = |v: u8| {
+            let x = v as f32 / 255.0 * 3.0;
+            let i = (x as usize).min(2);
+            mix(steps[i], steps[i + 1], x - i as f32)
+        };
+        let img = egui::ColorImage::new([p.width, p.height], p.px.iter().map(|v| ink(*v)).collect());
+        all.insert(path.clone(), (t.dark, pt.ctx().load_texture("spectrogram", img, egui::TextureOptions::LINEAR)));
+    }
+    let Some((_, tex)) = all.get(&path) else { return false };
+    let (v, len) = (&s.view, src.pcm.len() as f64 / src.pcm.rate as f64);
+    let (x0, x1) = (b.left().max(pt.clip_rect().left()), b.right().min(pt.clip_rect().right()));
+    let mut m = Mesh::with_texture(tex.id());
+    let gain = db_to_gain(c.gain_db);
+    let mut x = x0;
+    while x < x1 {
+        let to = (x + 6.0).min(x1);
+        let place = |x: f32| {
+            let a = c.offset.secs() + (v.t(x) - c.start).secs() * c.speed;
+            let a = if c.looped { a.rem_euclid(len.max(1e-6)) } else { a };
+            (if c.reverse { len - a } else { a }) as f32 / len.max(1e-6) as f32
+        };
+        let (u, mut w) = (place(x), place(to - 0.01));
+        if (w - u).abs() > 0.5 {
+            // A repeat begins inside this strip.
+            w = u;
+        }
+        let level = (gain * db_to_gain(c.line_db(v.t(x))) * if g.silent { 1.0 } else { g.gain(c, v.t(x).max(c.start)) }).min(1.0).sqrt();
+        let ink = Color32::WHITE.gamma_multiply(if heard { level } else { level * 0.35 });
+        m.add_rect_with_uv(
+            Rect::from_min_max(pos2(x, b.top()), pos2(to, b.bottom() - 1.0)),
+            Rect::from_min_max(pos2(u, 0.0), pos2(w, 1.0)),
+            ink,
+        );
+        x = to;
+    }
+    pt.add(m);
+    true
 }
 
 /// Draws the sound as it will be heard, with gain and fades applied.

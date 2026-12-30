@@ -18,7 +18,9 @@ pub struct Missing(pub PathBuf);
 #[derive(Default)]
 pub struct Builder {
     /// Effects running in the last graph that was handed over.
-    running: HashSet<(Id, &'static str)>,
+    running: HashSet<(Id, &'static str, u64)>,
+    /// Echoes of spaces that were built before.
+    echoes: HashMap<u64, Arc<foley_dsp::convolve::Echo>>,
     meters: HashMap<Id, Arc<Meter>>,
 }
 
@@ -27,15 +29,60 @@ impl Builder {
         self.meters.entry(id).or_default().clone()
     }
 
-    fn unit(&self, e: &Effect, lanes: &[Lane], rate: f32, place: &HashMap<Id, usize>, before: usize, fresh: bool) -> Option<Unit> {
+    /// The echo a convolution needs, from its file or built.
+    fn echo(&mut self, e: &Effect, tag: u64, pool: &mut Pool) -> Option<Arc<foley_dsp::convolve::Echo>> {
+        if let Some(x) = self.echoes.get(&tag) {
+            return Some(x.clone());
+        }
+        let space = e.params.get("space").map_or(1, |v| v.round().max(0.0) as usize);
+        let echo = if space > 0 {
+            foley_dsp::convolve::space(space, pool.rate)
+        } else {
+            let path = e.file.as_ref()?;
+            pool.request(path);
+            let s = pool.get(path)?;
+            foley_dsp::convolve::prepare(&s.pcm.l, s.pcm.right(), pool.rate, pool.rate)
+        };
+        let echo = Arc::new(echo);
+        self.echoes.insert(tag, echo.clone());
+        Some(echo)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unit(
+        &mut self,
+        pool: &mut Pool,
+        e: &Effect,
+        lanes: &[Lane],
+        rate: f32,
+        place: &HashMap<Id, usize>,
+        before: usize,
+        fresh: bool,
+    ) -> Option<Unit> {
         let s = spec(&e.kind)?;
         let vals: Vec<f32> = s.params.iter().map(|p| e.params.get(p.id).map_or(p.default, |v| p.clamp(*v))).collect();
-        let reuse = !fresh && self.running.contains(&(e.id, s.kind));
-        let slot = Slot::new(s, rate);
+        let mut tag = 0;
+        let mut echo = None;
+        if s.kind == "convolve" {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            let space = e.params.get("space").map_or(1, |v| v.round().max(0.0) as usize);
+            (space, if space == 0 { e.file.clone() } else { None }).hash(&mut h);
+            tag = h.finish();
+            echo = self.echo(e, tag, pool);
+            // Until a file has loaded, this is another, silent effect.
+            tag ^= echo.is_none() as u64;
+        }
+        let reuse = !fresh && self.running.contains(&(e.id, s.kind, tag));
+        let mut slot = Slot::new(s, rate);
+        if let Some(x) = echo.filter(|_| !reuse) {
+            slot.fx.impulse(&x.0, &x.1);
+        }
         let latency = slot.latency();
         Some(Unit {
             id: e.id,
             kind: s.kind,
+            tag,
             slot: if reuse { None } else { Some(Box::new(slot)) },
             vals,
             on: e.on,
@@ -83,7 +130,7 @@ impl Builder {
                         continue;
                     }
                 };
-                let units: Vec<Unit> = c.effects.iter().filter_map(|e| self.unit(e, &[], ratef, &place, i, fresh)).collect();
+                let units: Vec<Unit> = c.effects.iter().filter_map(|e| self.unit(pool, e, &[], ratef, &place, i, fresh)).collect();
                 let latency: usize = units.iter().map(|u| u.latency).sum();
                 let tail: f32 = c.effects.iter().filter(|e| e.on).map(|e| tail(e, ratef)).sum();
                 let offset = c.offset.secs() * rate as f64;
@@ -119,8 +166,8 @@ impl Builder {
                     src,
                 });
             }
-            let units: Vec<Unit> = t.effects.iter().filter_map(|e| self.unit(e, &t.lanes, ratef, &place, i, fresh)).collect();
-            running.extend(units.iter().chain(clips.iter().flat_map(|c| &c.units)).map(|u| (u.id, u.kind)));
+            let units: Vec<Unit> = t.effects.iter().filter_map(|e| self.unit(pool, e, &t.lanes, ratef, &place, i, fresh)).collect();
+            running.extend(units.iter().chain(clips.iter().flat_map(|c| &c.units)).map(|u| (u.id, u.kind, u.tag)));
 
             // Everything that flows into this one, lined up with the slowest.
             let mut inputs: Vec<(usize, f32, bool, i64)> = vec![];
@@ -180,6 +227,10 @@ impl Builder {
 
 fn tail(e: &Effect, rate: f32) -> f32 {
     let Some(s) = spec(&e.kind) else { return 0.0 };
+    if s.kind == "convolve" {
+        // Long enough for the largest space; silence is cut off afterwards.
+        return 7.0;
+    }
     let mut fx = s.make(rate);
     for (i, p) in s.params.iter().enumerate() {
         fx.set(i, e.params.get(p.id).map_or(p.default, |v| p.clamp(*v)));

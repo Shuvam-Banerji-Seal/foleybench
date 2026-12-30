@@ -80,6 +80,9 @@ fn main() {
             a.s.run(Action::Draft);
         });
     }
+    if want("spectrum") {
+        shot("spectrum", [1440.0, 860.0], &|s| s.spectrum = true, &|_| ());
+    }
     if want("check") {
         shot("check", [1440.0, 860.0], &|_| (), &|a| {
             a.s.listen_as(2);
