@@ -1,6 +1,6 @@
 //! The mixer. Runs on the audio thread, so nothing here allocates.
 
-use foley_core::{Clip, Curve, FLICKS, Gate, Id, Time, overlap::JOIN};
+use foley_core::{Clip, Curve, Gate, Id, Time};
 use foley_dsp::{BLOCK, Line, Side, Slot, Smooth, cubic, gain};
 use foley_media::Source;
 use std::sync::{
@@ -158,8 +158,10 @@ impl Graph {
         self.nodes.last().map_or(0, |n| n.out_lat)
     }
 
-    fn time(&self, sample: i64) -> Time {
-        Time(sample * self.step)
+    /// How many samples before a starting point the mixer has to begin, so that
+    /// effects on clips are already filled when the point is reached.
+    pub fn lead(&self) -> i64 {
+        self.nodes.iter().flat_map(|n| &n.clips).map(|c| c.latency).max().unwrap_or(0)
     }
 
     /// Takes over running effects and moving faders from the graph before, so
@@ -294,7 +296,6 @@ impl Graph {
                 out[ch][..n].copy_from_slice(&m.post[ch][..n]);
             }
         }
-        let _ = self.time(0);
     }
 }
 
@@ -302,29 +303,50 @@ fn old_from(old: &[Edge], new: &Edge, _node: Id) -> Option<usize> {
     old.iter().position(|o| o.from == new.from && o.pre == new.pre)
 }
 
-/// Adds one clip to a track.
+/// Adds one clip to a track: the sound itself, then its effects, then its
+/// level and fades, so that the line on the clip is what is heard.
 fn clip(c: &mut ClipNode, pos: i64, n: usize, step: i64, k: f32, buf: &mut Stereo, out: &mut Stereo) {
-    // Effects on a clip are fed early by their own delay, so the clip stays put.
+    // Effects that take time are fed early, so the clip stays where it is.
     let at = pos + c.latency;
-    if at + n as i64 <= c.start || pos >= c.end + c.tail || (c.units.is_empty() && at >= c.end) {
+    if c.gate.silent || at + n as i64 <= c.start || pos >= c.end + c.tail || (c.units.is_empty() && at >= c.end) {
         c.gain.jump();
         return;
     }
     buf.iter_mut().for_each(|b| b[..n].fill(0.0));
     let (a, b) = ((c.start - at).clamp(0, n as i64) as usize, (c.end - at).clamp(0, n as i64) as usize);
-    if a < b && !c.gate.silent {
+    if a < b {
         read(c, at, a, b, buf);
-        shape(c, at, a, b, step, k, buf);
+        soften(c, at, a, b, buf);
     }
     let mut t = at;
     for u in &mut c.units {
         u.run(buf, n, Time(t * step), None);
         t -= u.latency as i64;
     }
+    shape(c, pos, n, step, k, buf);
     for ch in 0..2 {
         for i in 0..n {
             out[ch][i] += buf[ch][i];
         }
+    }
+}
+
+/// Short ramps at edges that would otherwise click.
+fn soften(c: &ClipNode, at: i64, a: usize, b: usize, buf: &mut Stereo) {
+    if at + a as i64 >= c.start + c.soft_in && at + b as i64 <= c.end - c.soft_out {
+        return;
+    }
+    for i in a..b {
+        let (head, tail) = (at + i as i64 - c.start, c.end - 1 - at - i as i64);
+        let mut g = 1.0;
+        if head < c.soft_in {
+            g *= head as f32 / c.soft_in as f32;
+        }
+        if tail < c.soft_out {
+            g *= tail as f32 / c.soft_out as f32;
+        }
+        buf[0][i] *= g;
+        buf[1][i] *= g;
     }
 }
 
@@ -365,33 +387,25 @@ fn read(c: &ClipNode, at: i64, a: usize, b: usize, buf: &mut Stereo) {
     }
 }
 
-/// Applies gain, volume line, fades and covered stretches.
-fn shape(c: &mut ClipNode, at: i64, a: usize, b: usize, step: i64, k: f32, buf: &mut Stereo) {
-    let (from, to) = (Time((at + a as i64) * step), Time((at + b as i64) * step));
-    let line = |t: Time| if c.clip.volume.is_empty() { 1.0 } else { gain(c.clip.line_db(t)) };
+/// Applies gain, volume line, fades and covered stretches. After the clip's
+/// end, what its effects still sound like keeps the level the clip ended with.
+fn shape(c: &mut ClipNode, pos: i64, n: usize, step: i64, k: f32, buf: &mut Stereo) {
+    let last = c.clip.end() - Time(1);
+    let inside = |t: Time| t.max(c.clip.start).min(last);
+    let (from, to) = (Time(pos * step), Time((pos + n as i64) * step));
+    let line = |t: Time| if c.clip.volume.is_empty() { 1.0 } else { gain(c.clip.line_db(inside(t))) };
     let (g0, g1) = (line(from), line(to));
-    let n = (b - a) as f32;
     let still = c.gain.value() == c.gain.target();
     let flat = c.gate.fade_in <= from - c.clip.start
-        && c.gate.fade_out <= c.clip.end() - to
-        && c.gate.holes.iter().all(|h| h.1 <= from || h.0 >= to)
-        && at + a as i64 >= c.start + c.soft_in
-        && at + b as i64 <= c.end - c.soft_out;
-    for i in a..b {
+        && (c.gate.fade_out <= c.clip.end() - to || c.gate.fade_out == Time::ZERO)
+        && c.gate.holes.iter().all(|h| h.1 <= from || h.0 >= to);
+    for i in 0..n {
         let mut g = if still { c.gain.value() } else { c.gain.next(k) };
         if g0 != 1.0 || g1 != 1.0 {
-            g *= g0 + (g1 - g0) * (i - a) as f32 / n;
+            g *= g0 + (g1 - g0) * i as f32 / n as f32;
         }
         if !flat {
-            let p = at + i as i64;
-            g *= c.gate.gain(&c.clip, Time(p * step).max(c.clip.start).min(c.clip.end() - Time(1)));
-            let (head, tail) = (p - c.start, c.end - 1 - p);
-            if head < c.soft_in {
-                g *= head as f32 / c.soft_in as f32;
-            }
-            if tail < c.soft_out {
-                g *= tail as f32 / c.soft_out as f32;
-            }
+            g *= c.gate.gain(&c.clip, inside(Time((pos + i as i64) * step)));
         }
         buf[0][i] *= g * c.pan.0;
         buf[1][i] *= g * c.pan.1;
@@ -399,5 +413,4 @@ fn shape(c: &mut ClipNode, at: i64, a: usize, b: usize, step: i64, k: f32, buf: 
     if (c.gain.value() - c.gain.target()).abs() < 1e-6 {
         c.gain.jump();
     }
-    const { assert!(JOIN.0 > 0 && FLICKS > 0) };
 }

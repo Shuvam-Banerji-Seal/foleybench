@@ -100,10 +100,11 @@ impl Job {
     pub fn run(mut self, mut progress: impl FnMut(f32) -> bool) -> Option<Rendered> {
         let rate = self.graph.rate;
         let n = self.len + self.ring;
-        let skip = self.graph.latency() as usize;
+        let lead = self.graph.lead();
+        let skip = (self.graph.latency() + lead) as usize;
         let (mut l, mut r) = (Vec::with_capacity(n + skip + BLOCK), Vec::with_capacity(n + skip + BLOCK));
         let mut buf = [[0.0; BLOCK]; 2];
-        let mut pos = self.from;
+        let mut pos = self.from - lead;
         let mut count = 0usize;
         while l.len() < n + skip {
             self.graph.run(pos, BLOCK, &mut buf);

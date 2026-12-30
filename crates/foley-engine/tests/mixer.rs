@@ -221,6 +221,29 @@ fn foley_only(x: &[f32], hz: f64) -> Vec<f32> {
     (0..x.len()).map(|i| ((c * (i as f64 * w).cos() + d * (i as f64 * w).sin()) * k) as f32).collect()
 }
 
+#[test]
+fn clip_effects_come_before_the_fade_and_ring_on_after_the_end() {
+    let mut lab = Lab::new();
+    let m = lab.sound("tone", sine(500.0, 0.5, 1.0));
+    let t = lab.track(0);
+    let c = lab.p.place(t, m, Time::ZERO).unwrap();
+    lab.p.add_effect(edit::Rack::Clip(c), "saturate");
+    let loud = lab.mix();
+    lab.p.clip_mut(c).unwrap().gain_db = -12.0;
+    let soft = lab.mix();
+    // Turning a clip down changes its level and nothing else.
+    assert!(loud.iter().zip(&soft).all(|(a, b)| (a * gain(-12.0) - b).abs() < 1e-4));
+    // The first milliseconds are not lost, although the effect takes 24 samples.
+    assert!((soft[60] / gain(-12.0) - loud[60]).abs() < 1e-3 && loud[..60].iter().any(|v| v.abs() > 0.1));
+
+    lab.p.rack_mut(edit::Rack::Clip(c)).unwrap()[0].kind = "delay".into();
+    let r = lab.render(Render::default()).l;
+    assert!(r.len() > 60000 && rms(&r[52000..60000]) > 0.01, "the echo stops with the clip");
+    lab.p.clip_mut(c).unwrap().fade_out.len = s(0.2);
+    let r = lab.render(Render::default()).l;
+    assert!(r.get(52000..60000).is_none_or(|x| rms(x) < 1e-4), "a faded clip still echoes");
+}
+
 /// A project that uses a bit of everything.
 fn busy() -> Lab {
     let mut lab = Lab::new();

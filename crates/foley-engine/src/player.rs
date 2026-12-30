@@ -287,6 +287,13 @@ impl Player {
             && let Some(g) = &mut self.graph
         {
             g.reset();
+            // Fill the effects on clips first. This is short: a tenth of a second at most.
+            let mut p = self.pos - g.lead();
+            while p < self.pos {
+                let n = ((self.pos - p) as usize).min(BLOCK);
+                g.run(p, n, &mut self.buf);
+                p += n as i64;
+            }
         }
         self.gate.set(1.0);
     }
