@@ -40,9 +40,10 @@ fn main() {
     let p = s.project().clone();
     let take = p.tracks[1].clips.first().expect("a recording");
     let src = s.source(take).expect("its sound");
-    let (found, clear) = find_chirps(&src.pcm.mono(), &c, 5, RATE);
+    let found = find_chirps(&src.pcm.mono(), &c, 5, RATE);
+    let clear = found.iter().map(|f| f.1).fold(f32::MAX, f32::min);
     let start = take.start.samples(RATE) as f64;
-    let mut off: Vec<f64> = found.iter().zip(&at).map(|(f, a)| (f + start - *a as f64) / 48.0).collect();
+    let mut off: Vec<f64> = found.iter().zip(&at).map(|(f, a)| (f.0 + start - *a as f64) / 48.0).collect();
     off.sort_by(f64::total_cmp);
     println!(
         "clearness {clear:.1}; the recording lies {:?} ms from the original",

@@ -140,9 +140,9 @@ pub fn chirp(rate: u32) -> Vec<f32> {
         .collect()
 }
 
-/// Finds each chirp in a recording. Returns places in samples, and how far the
-/// weakest one stands out from the noise around it.
-pub fn find_chirps(x: &[f32], chirp: &[f32], count: usize, rate: u32) -> (Vec<f64>, f32) {
+/// Finds chirps in a recording. Returns their places in samples, and how far
+/// each one stands out from the noise around it.
+pub fn find_chirps(x: &[f32], chirp: &[f32], count: usize, rate: u32) -> Vec<(f64, f32)> {
     let n = x.len().saturating_sub(chirp.len());
     let mut c: Vec<f32> = vec![0.0; n];
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -167,24 +167,24 @@ pub fn find_chirps(x: &[f32], chirp: &[f32], count: usize, rate: u32) -> (Vec<f6
         let Some(i) = best else { break };
         found.push((i, c[i]));
     }
-    let weakest = found.iter().map(|f| f.1 / noise).fold(f32::MAX, f32::min);
     found.sort_by_key(|f| f.0);
     // The first strong arrival counts, because later ones are echoes from the walls.
-    let places = found
+    found
         .iter()
         .map(|(i, v)| {
             let from = i.saturating_sub(rate as usize / 200);
-            (from..=*i).find(|k| c[*k] > v * 0.6 && *k > 0 && *k + 1 < n && c[*k] >= c[*k - 1] && c[*k] >= c[*k + 1]).unwrap_or(*i) as f64
+            let first =
+                (from..=*i).find(|k| c[*k] > v * 0.6 && *k > 0 && *k + 1 < n && c[*k] >= c[*k - 1] && c[*k] >= c[*k + 1]).unwrap_or(*i);
+            (first as f64, v / noise)
         })
-        .collect();
-    (places, weakest)
+        .collect()
 }
 
 /// Plays chirps through an output and listens for them. Returns how many
 /// milliseconds later than reported the sound really arrives. The recording is
 /// thrown away. Takes about five seconds.
 pub fn measure_delay(output: Option<&str>, input: Option<&str>, volume: f32, rate: u32) -> Result<f32, DeviceError> {
-    const COUNT: usize = 5;
+    const COUNT: usize = 6;
     let chirp = chirp(rate);
     let mut mic = Recorder::open(input, rate)?;
     let device = match output {
@@ -228,23 +228,27 @@ pub fn measure_delay(output: Option<&str>, input: Option<&str>, volume: f32, rat
     let heard: Vec<f32> = raw.chunks(mic.channels).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
     let begin = mic.first().ok_or(DeviceError::NoInput)?;
     let sent = starts.lock().map(|s| s.clone()).unwrap_or_default();
-    let (places, clear) = find_chirps(&heard, &chirp, COUNT, rate);
-    if places.len() < COUNT || sent.len() < COUNT || clear < 4.0 {
-        return Err(DeviceError::NotHeard);
-    }
-    let mut late: Vec<f64> = places
+
+    // A speaker that wakes up may swallow the first ones, so most are enough.
+    let mut late: Vec<f64> = find_chirps(&heard, &chirp, COUNT, rate)
         .iter()
-        .zip(&sent)
-        .map(|(p, s)| {
+        .filter(|f| f.1 > 4.0)
+        .filter_map(|(p, _)| {
             let arrived = begin + Duration::from_secs_f64(p / rate as f64);
-            if arrived > *s { (arrived - *s).as_secs_f64() } else { -(*s - arrived).as_secs_f64() }
+            let after = |s: &Instant| if arrived > *s { (arrived - *s).as_secs_f64() } else { -(*s - arrived).as_secs_f64() };
+            // They are 0.6 s apart, so only one can be meant.
+            sent.iter().map(after).find(|d| (-0.05..0.5).contains(d))
         })
         .collect();
+    if late.len() < COUNT / 2 + 1 {
+        return Err(DeviceError::NotHeard);
+    }
     late.sort_by(f64::total_cmp);
-    if late[COUNT - 2] - late[1] > 0.03 {
+    let middle = &late[1..late.len() - 1];
+    if middle[middle.len() - 1] - middle[0] > 0.03 {
         return Err(DeviceError::Unsteady);
     }
-    Ok((late[COUNT / 2] * 1000.0) as f32)
+    Ok((late[late.len() / 2] * 1000.0) as f32)
 }
 
 #[cfg(test)]
@@ -277,13 +281,12 @@ mod tests {
                 x[a + i + 200] += v * 0.03;
             }
         }
-        let (found, clear) = find_chirps(&x, &c, 5, rate);
-        assert!(clear > 4.0, "{clear}");
-        for (f, a) in found.iter().zip(at) {
+        for ((f, clear), a) in find_chirps(&x, &c, 5, rate).into_iter().zip(at) {
+            assert!(clear > 4.0, "{clear}");
             // Half a millisecond, a sixtieth of a video frame.
             assert!((f - a as f64).abs() <= 24.0, "{f} instead of {a}");
         }
-        let (_, clear) = find_chirps(&x[..19_000], &c, 1, rate);
+        let clear = find_chirps(&x[..19_000], &c, 1, rate)[0].1;
         assert!(clear < 4.0, "finds chirps in plain noise ({clear})");
     }
 }
