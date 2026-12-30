@@ -16,6 +16,7 @@ foley-dsp = { path = "crates/foley-dsp" }
 foley-media = { path = "crates/foley-media" }
 foley-engine = { path = "crates/foley-engine" }
 foley-link = { path = "crates/foley-link" }
+foley-drop = { path = "crates/foley-drop" }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 thiserror = "2.0"

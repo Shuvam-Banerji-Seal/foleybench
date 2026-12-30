@@ -1,0 +1,20 @@
+[package]
+name = "foley-drop"
+description = "Receives files dropped onto a window on Wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+raw-window-handle = "0.6"
+rustix = { version = "1", features = ["event", "pipe"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+
+# The only crate that uses `unsafe`, for one call: sharing the window's
+# connection to the compositor.
+[lints.rust]
+unsafe_code = "deny"

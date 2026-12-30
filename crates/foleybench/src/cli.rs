@@ -102,8 +102,16 @@ fn window(files: Vec<String>) -> Result<(), String> {
         .with_drag_and_drop(true);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let settings = Settings::load();
-    eframe::run_native("foleybench", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, settings, false, files)))))
-        .map_err(|e| format!("The window could not be opened: {e}"))
+    eframe::run_native(
+        "foleybench",
+        options,
+        Box::new(|cc| {
+            let mut app = App::new(&cc.egui_ctx, settings, false, files);
+            app.listen(cc);
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| format!("The window could not be opened: {e}"))
 }
 
 fn show(l: &loudness::Loudness) -> String {

@@ -9,10 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "links", "system_fonts", "wayland", "wgpu", "x11"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "links", "system_fonts", "wayland", "wgpu", "x11"] }
 egui = "0.38.1"
 egui-phosphor = "0.15"
+# Only this clipboard backend. The other one listens for the same events as
+# foley-drop, and Hyprland tells just one listener per program.
+egui-winit = { version = "0.38.1", default-features = false, features = ["arboard", "bytemuck"] }
 foley-core.workspace = true
+foley-drop.workspace = true
 foley-dsp.workspace = true
 foley-engine.workspace = true
 foley-link.workspace = true

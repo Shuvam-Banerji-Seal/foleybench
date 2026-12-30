@@ -19,6 +19,8 @@ use foley_core::Time;
 use std::{path::PathBuf, sync::Arc};
 
 pub struct App {
+    /// Files dropped from other programs, on Wayland. First, so it ends before the window.
+    drops: Option<foley_drop::Drops>,
     pub s: Session,
     left: Left,
     dialogs: Dialogs,
@@ -50,7 +52,29 @@ impl App {
         if !files.is_empty() {
             s.import(files, Place::Track { track: s.track, at: Time::ZERO, peak: false });
         }
-        App { s, left: Left::default(), dialogs, look: None, picture: None, title: String::new(), full: false }
+        App { drops: None, s, left: Left::default(), dialogs, look: None, picture: None, title: String::new(), full: false }
+    }
+
+    /// Starts listening for dropped files on the window's own connection.
+    pub fn listen(&mut self, cc: &eframe::CreationContext<'_>) {
+        let c = cc.egui_ctx.clone();
+        self.drops = foley_drop::Drops::watch(cc, move || c.request_repaint());
+    }
+
+    fn take_drops(&mut self, ctx: &egui::Context) {
+        let zoom = ctx.zoom_factor();
+        let place = |x: f64, y: f64| pos2(x as f32 / zoom, y as f32 / zoom);
+        while let Some(e) = self.drops.as_ref().and_then(|d| d.next()) {
+            match e {
+                foley_drop::Event::Over(x, y) => self.s.view.drop_at = Some(place(x, y)),
+                foley_drop::Event::Gone => self.s.view.drop_at = None,
+                foley_drop::Event::Dropped(x, y, list) => {
+                    self.s.view.drop_at = None;
+                    let files = list.iter().filter_map(|l| from_uri(l)).filter(|p| p.exists()).collect();
+                    timeline::drop_files(&mut self.s, files, place(x, y));
+                }
+            }
+        }
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
@@ -125,6 +149,7 @@ impl eframe::App for App {
             self.look = Some(look);
         }
         self.keys(ctx);
+        self.take_drops(ctx);
         let held = ctx.input(|i| i.pointer.any_down());
         self.s.tick(held);
         if self.s.busy() {
@@ -168,7 +193,12 @@ impl eframe::App for App {
                 .frame(flat(6))
                 .show(ui, |ui| panels::mixer(ui, s, t));
         }
-        if s.settings.show_left {
+        // In a narrow window the timeline keeps its room and the panels step aside.
+        let mut room = ui.available_width() - 480.0;
+        let show_left = s.settings.show_left && room >= 260.0;
+        room -= if show_left { 268.0 } else { 0.0 };
+        let show_right = s.settings.show_right && room >= 250.0;
+        if show_left {
             Panel::left("left")
                 .resizable(true)
                 .default_size(268.0)
@@ -176,7 +206,7 @@ impl eframe::App for App {
                 .frame(flat(10))
                 .show(ui, |ui| panels::left(ui, s, t, &mut self.left));
         }
-        if s.settings.show_right {
+        if show_right {
             Panel::right("right")
                 .resizable(true)
                 .default_size(300.0)
@@ -220,70 +250,66 @@ impl eframe::App for App {
     }
 }
 
+fn menus(ui: &mut Ui, s: &mut Session) {
+    use Action::*;
+    let mut add = |name: &str, list: &[&[Action]]| {
+        ui.menu_button(name, |ui| {
+            ui.set_min_width(250.0);
+            for (i, g) in list.iter().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                g.iter().for_each(|a| item(ui, s, *a));
+            }
+            if name == "File" && !s.settings.recent.is_empty() {
+                ui.separator();
+                ui.menu_button("Open recent", |ui| {
+                    for (i, p) in s.settings.recent.clone().iter().enumerate() {
+                        if ui.button(p.file_stem().unwrap_or_default().to_string_lossy()).on_hover_text(p.display().to_string()).clicked() {
+                            s.safely(After::OpenRecent(i));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    };
+    add("File", &[&[New, Open, Save, SaveAs], &[Import, Export, Collect], &[Settings, Quit]]);
+    add("Edit", &[&[Undo, Redo, History], &[Cut, Copy, Paste, Duplicate, Delete, RippleDelete], &[SelectAll, SelectNone], &[Palette]]);
+    add(
+        "Clip",
+        &[
+            &[Split, SplitAll, TrimStart, TrimEnd, Crossfade, FadeIn, FadeOut, NoFades],
+            &[Normalize, MatchLoudness, GainUp, GainDown, LineKey, ClearLine, MuteClip],
+            &[Reverse, Loop, KeepPitch, ResetSpeed, Variation, Similar],
+            &[RemoveSilence, SplitHits, Duck, PeakToPlayhead, ToPlayhead],
+            &[Group, Ungroup, CopyEffects, PasteEffects],
+        ],
+    );
+    add("Track", &[&[AddTrack, AddBus, DuplicateTrack, DeleteTrack], &[MuteTrack, SoloTrack, ShowLanes, CloseGaps]]);
+    add("Mark", &[&[AddMarker, AddRegion, LoopSelection, LoopToggle], &[CutsToMarkers, HitsToMarkers, FindTempo], &[ClearMarkers]]);
+    add(
+        "View",
+        &[
+            &[ZoomIn, ZoomOut, ZoomFit, ZoomSelection],
+            &[ShowLeft, ShowRight, ShowMixer, ShowVideo, VideoWindow, Fullscreen],
+            &[Snap, Follow],
+        ],
+    );
+    add("Help", &[&[Sample, Shortcuts], &[About]]);
+}
+
 fn bar(ui: &mut Ui, s: &mut Session, t: &Theme) {
     use Action::*;
     ui.horizontal(|ui| {
-        // The menu would otherwise claim the whole width.
-        let menu = egui::UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, vec2(312.0, 26.0)));
-        ui.scope_builder(menu, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                let mut add = |name: &str, list: &[&[Action]]| {
-                    ui.menu_button(name, |ui| {
-                        ui.set_min_width(250.0);
-                        for (i, g) in list.iter().enumerate() {
-                            if i > 0 {
-                                ui.separator();
-                            }
-                            g.iter().for_each(|a| item(ui, s, *a));
-                        }
-                        if name == "File" && !s.settings.recent.is_empty() {
-                            ui.separator();
-                            ui.menu_button("Open recent", |ui| {
-                                for (i, p) in s.settings.recent.clone().iter().enumerate() {
-                                    if ui
-                                        .button(p.file_stem().unwrap_or_default().to_string_lossy())
-                                        .on_hover_text(p.display().to_string())
-                                        .clicked()
-                                    {
-                                        s.safely(After::OpenRecent(i));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                    });
-                };
-                add("File", &[&[New, Open, Save, SaveAs], &[Import, Export, Collect], &[Settings, Quit]]);
-                add(
-                    "Edit",
-                    &[&[Undo, Redo, History], &[Cut, Copy, Paste, Duplicate, Delete, RippleDelete], &[SelectAll, SelectNone], &[Palette]],
-                );
-                add(
-                    "Clip",
-                    &[
-                        &[Split, SplitAll, TrimStart, TrimEnd, Crossfade, FadeIn, FadeOut, NoFades],
-                        &[Normalize, MatchLoudness, GainUp, GainDown, LineKey, ClearLine, MuteClip],
-                        &[Reverse, Loop, KeepPitch, ResetSpeed, Variation, Similar],
-                        &[RemoveSilence, SplitHits, Duck, PeakToPlayhead, ToPlayhead],
-                        &[Group, Ungroup, CopyEffects, PasteEffects],
-                    ],
-                );
-                add("Track", &[&[AddTrack, AddBus, DuplicateTrack, DeleteTrack], &[MuteTrack, SoloTrack, ShowLanes, CloseGaps]]);
-                add(
-                    "Mark",
-                    &[&[AddMarker, AddRegion, LoopSelection, LoopToggle], &[CutsToMarkers, HitsToMarkers, FindTempo], &[ClearMarkers]],
-                );
-                add(
-                    "View",
-                    &[
-                        &[ZoomIn, ZoomOut, ZoomFit, ZoomSelection],
-                        &[ShowLeft, ShowRight, ShowMixer, ShowVideo, VideoWindow, Fullscreen],
-                        &[Snap, Follow],
-                    ],
-                );
-                add("Help", &[&[Sample, Shortcuts], &[About]]);
-            })
-        });
+        let wide = ui.available_width() > 900.0;
+        if wide {
+            // The menu would otherwise claim the whole width.
+            let menu = egui::UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, vec2(312.0, 26.0)));
+            ui.scope_builder(menu, |ui| egui::MenuBar::new().ui(ui, |ui| menus(ui, s)));
+        } else {
+            ui.menu_button(RichText::new(ph::LIST).size(16.0), |ui| menus(ui, s)).response.on_hover_text("Menu");
+        }
         ui.separator();
         ui.spacing_mut().item_spacing.x = 2.0;
         for (g, a) in [(ph::SKIP_BACK, Home), (if s.playing { ph::PAUSE } else { ph::PLAY }, PlayPause), (ph::SKIP_FORWARD, End)] {
@@ -326,12 +352,12 @@ fn bar(ui: &mut Ui, s: &mut Session, t: &Theme) {
                 s.run(Settings);
             }
             ui.add_space(4.0);
-            output(ui, s, t);
+            output(ui, s, t, wide);
         });
     });
 }
 
-fn output(ui: &mut Ui, s: &mut Session, t: &Theme) {
+fn volume(ui: &mut Ui, s: &mut Session) {
     let mut v = s.settings.volume * 100.0;
     ui.spacing_mut().slider_width = 80.0;
     let q = ui
@@ -344,13 +370,20 @@ fn output(ui: &mut Ui, s: &mut Session, t: &Theme) {
     if q.drag_stopped() {
         s.settings.save();
     }
+}
+
+fn output(ui: &mut Ui, s: &mut Session, t: &Theme, wide: bool) {
+    if wide {
+        volume(ui, s);
+    }
     let o = s.output.as_ref().map(|o| o.info.clone());
     let glyph = match &o {
         Some(o) if o.bluetooth => ph::BLUETOOTH,
         Some(_) => ph::SPEAKER_HIGH,
         None => ph::SPEAKER_SLASH,
     };
-    let name = o.as_ref().map_or("No output".into(), |o| widgets::fit_text(ui, &o.name, body(12.0), 110.0));
+    let name =
+        o.as_ref().map_or("No output".into(), |o| if wide { widgets::fit_text(ui, &o.name, body(12.0), 110.0) } else { String::new() });
     ui.menu_button(RichText::new(format!("{glyph} {name}")), |ui| {
         ui.set_min_width(250.0);
         if ui.selectable_label(s.settings.device.is_none(), "Same as the system").clicked() {
@@ -418,6 +451,9 @@ fn tools(ui: &mut Ui, s: &mut Session, t: &Theme) {
             }
             ui.add_space(8.0);
             let right = 118.0;
+            if ui.available_width() < right + 60.0 {
+                return;
+            }
             ui.allocate_ui(vec2((ui.available_width() - right).max(60.0), 24.0), |ui| timeline::overview(ui, s, t));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;

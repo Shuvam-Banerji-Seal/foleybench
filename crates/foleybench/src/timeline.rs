@@ -106,6 +106,8 @@ pub struct View {
     pub gap: Option<(Id, Time, Time)>,
     pub lanes: BTreeSet<Id>,
     pub area: Rect,
+    /// Where files from another program are held over the window.
+    pub drop_at: Option<Pos2>,
     menu: (Hit, Time),
     pub rename: Option<(Id, String)>,
     pub rename_mark: Option<(Id, String)>,
@@ -139,6 +141,7 @@ impl Default for View {
             gap: None,
             lanes: BTreeSet::new(),
             area: Rect::from_min_size(Pos2::ZERO, vec2(900.0, 300.0)),
+            drop_at: None,
             menu: (Hit::Nothing, Time::ZERO),
             rename: None,
             rename_mark: None,
@@ -497,7 +500,11 @@ fn empty(pt: &Painter, t: &Theme, area: Rect) {
     pt.text(
         c + vec2(0.0, 30.0),
         Align2::CENTER_CENTER,
-        "or press Ctrl+I to choose files. The Make tab on the left creates whooshes, hits and clicks.",
+        if area.width() > 560.0 {
+            "or press Ctrl+I to choose files. The Make tab on the left creates whooshes, hits and clicks."
+        } else {
+            "or press Ctrl+I to choose files"
+        },
         body(12.5),
         t.dim,
     );
@@ -1717,8 +1724,9 @@ fn drops(ui: &Ui, s: &mut Session, t: &Theme, rows: &[Row], resp: &Response) {
         (!i.raw.hovered_files.is_empty(), files, i.pointer.latest_pos(), i.modifiers.shift)
     });
     let inner = resp.dnd_hover_payload::<Paths>().is_some();
-    let pos = pos.unwrap_or(s.view.area.center());
-    if (hovering || inner) && s.view.area.contains(pos) {
+    let outer = s.view.drop_at;
+    let pos = outer.or(pos).unwrap_or(s.view.area.center());
+    if (hovering || inner || outer.is_some()) && s.view.area.contains(pos) {
         if s.view.targets.is_empty() {
             s.view.targets = snap_targets(s, &[]);
         }
@@ -1785,6 +1793,9 @@ fn landing(s: &mut Session, rows: &[Row], pos: Pos2, shift: bool) -> (Option<Id>
 
 /// Lets a file dropped from another program land where the pointer is.
 pub fn drop_files(s: &mut Session, files: Vec<PathBuf>, pos: Pos2) {
+    if files.is_empty() {
+        return s.complain("These files are not on this computer.");
+    }
     let p = s.project().clone();
     let rows = s.view.rows(&p);
     let to = if s.view.area.contains(pos) {
