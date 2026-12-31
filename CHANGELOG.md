@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (2026-12-31)
+
+Speaker EQ:
+
+- **Same loudness** brings videos, music and calls to one loudness, without flattening the music itself.
+- Curves can be saved as files for Equalizer APO, in the menu or with `speaker-eq save`.
+- `speaker-eq next` loads the next preset, for a key on your keyboard.
+
 ## 0.4.3 (2026-12-31)
 
 - Speaker EQ: "Hold to hear without" plays just as loud as with the equaliser. Before, it could be more than 5 dB louder, which made it seem better than it was.

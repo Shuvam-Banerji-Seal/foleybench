@@ -23,6 +23,7 @@ pub struct Plan {
     width: f32,
     blend: f32,
     plain: bool,
+    same: bool,
 }
 
 impl Plan {
@@ -47,6 +48,7 @@ impl Plan {
             width: s.width.clamp(0.0, 2.0),
             blend: s.blend.clamp(0.0, 1.0),
             plain: s.plain,
+            same: s.same,
         }
     }
 }
@@ -188,6 +190,66 @@ impl Loud {
     }
 }
 
+/// Brings everything to one loudness, slowly enough that music keeps its own
+/// ups and downs.
+struct Same {
+    ear: Loud,
+    /// Power over some seconds, and over the last moment.
+    long: f32,
+    short: f32,
+    heard: f32,
+    /// How long it has been quiet, but not silent.
+    low: f32,
+    /// In decibels.
+    gain: f32,
+}
+
+/// The loudness everything gets, in LUFS. Low enough that quiet things can be
+/// turned up without their peaks being cut.
+pub const SAME: f32 = -20.0;
+
+impl Same {
+    fn new() -> Self {
+        Same { ear: Loud::new(), long: 0.0, short: 0.0, heard: 0.0, low: 0.0, gain: 0.0 }
+    }
+    fn lufs(power: f32) -> f32 {
+        -0.691 + 10.0 * power.max(1e-12).log10()
+    }
+    /// Listens to a block, and says how many decibels to change it by.
+    fn hear(&mut self, l: &[f32], r: &[f32]) -> f32 {
+        let n = l.len() as f32;
+        let power = l.iter().zip(r).map(|(l, r)| self.ear.hear(*l, *r)).sum::<f32>() / n;
+        self.short += (power - self.short) * (n / (0.4 * RATE)).min(1.0);
+        // Pauses must not count, or whatever follows would be far too loud.
+        let now = Self::lufs(self.short);
+        let quieter = now > -55.0 && now < Self::lufs(self.long) - 10.0;
+        // Single louder moments do not change that.
+        self.low = if quieter { self.low + n } else { (self.low - 2.0 * n).max(0.0) };
+        if self.low > 3.5 * RATE {
+            // Too long for a pause: something quieter has begun.
+            (self.long, self.heard, self.low) = (self.short, 2.0 * RATE, 0.0);
+        }
+        if now > -55.0 && now > Self::lufs(self.long) - 15.0 {
+            self.heard = (self.heard + n).min(5.0 * RATE);
+            self.long += (power - self.long) * (n / self.heard);
+            let want = (SAME - Self::lufs(self.long)).clamp(-18.0, 10.0);
+            let time = n / RATE;
+            // At the start it may move faster, because there is nothing to spoil.
+            let fresh = if self.heard < 2.0 * RATE { 8.0 } else { 1.0 };
+            // The further off, the faster. Small differences are music.
+            let up = 1.2 + 0.3 * (want - self.gain - 3.0).max(0.0);
+            self.gain += (want - self.gain).clamp(-3.0 * fresh * time, up * fresh * time);
+            // Something much louder has begun: does not wait for the average.
+            let over = now + self.gain - (SAME + 5.0);
+            if over > 0.0 {
+                self.gain -= over.min(25.0 * time);
+                self.long = self.long.max(self.short * 0.5);
+            }
+        }
+        self.gain
+    }
+}
+
 /// Samples a sound needs around the head.
 const HEAD: usize = 14;
 
@@ -217,6 +279,9 @@ pub struct Chain {
     heard: f32,
     plain: Smooth,
     even: Smooth,
+    same: Same,
+    same_gain: Smooth,
+    same_on: bool,
     /// The same limiter for the plain sound, in case it has to get louder.
     fair: Box<dyn Fx>,
 }
@@ -270,6 +335,9 @@ impl Chain {
             heard: 0.0,
             plain: Smooth::new(0.0),
             even: Smooth::new(1.0),
+            same: Same::new(),
+            same_gain: Smooth::new(1.0),
+            same_on: false,
             fair: effect("limiter", &[("ceiling", -0.5), ("release", 120.0)]),
         };
         c.set(p);
@@ -293,6 +361,11 @@ impl Chain {
         self.blend.set(p.blend);
         self.on.set(p.on as u8 as f32);
         self.plain.set(p.plain as u8 as f32);
+        if p.same && !self.same_on {
+            // Begins from where things are, not from what was long ago.
+            self.same = Same::new();
+        }
+        self.same_on = p.same;
     }
 
     /// Samples of delay. The same whether it is on or off.
@@ -402,6 +475,15 @@ impl Chain {
                 let m = self.night.next(k);
                 l[i] += (a[i] - l[i]) * m;
                 r[i] += (b[i] - r[i]) * m;
+            }
+        }
+        if self.same_on || (self.same_gain.value() - 1.0).abs() > 1e-4 {
+            let to = if self.same_on { gain(self.same.hear(l, r)) } else { 1.0 };
+            self.same_gain.set(to);
+            for i in 0..n {
+                let g = self.same_gain.next(k);
+                l[i] *= g;
+                r[i] *= g;
             }
         }
         for i in 0..n {
@@ -519,6 +601,38 @@ mod tests {
         // A 100 Hz tone at this level changes by at most 0.02 per sample, even boosted.
         let jump = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(jump < 0.03, "a jump of {jump}");
+    }
+
+    #[test]
+    fn everything_comes_out_equally_loud() {
+        // Loud music, a quiet film, a pause, and a call. Fifteen seconds each.
+        let part = 15 * 48_000;
+        let mut x = vec![];
+        for size in [0.35, 0.02, 0.0, 0.08] {
+            x.extend(noise(part, size));
+        }
+        let mut c = Chain::new(&Plan::new(&Speaker { same: true, ..on(vec![]) }, 0.0));
+        let (mut l, mut r) = (x.clone(), x.clone());
+        assert_no_alloc::assert_no_alloc(|| c.run(&mut l, &mut r));
+        let lufs = |y: &[f32]| {
+            let mut m = Loud::new();
+            Same::lufs(y.iter().map(|v| m.hear(*v, *v)).sum::<f32>() / y.len() as f32)
+        };
+        let before: Vec<f32> = [0, 1, 3].iter().map(|i| lufs(&x[i * part + 11 * 48_000..(i + 1) * part])).collect();
+        let after: Vec<f32> = [0, 1, 3].iter().map(|i| lufs(&l[i * part + 11 * 48_000..(i + 1) * part])).collect();
+        assert!(before[0] - before[1] > 20.0, "{before:?}");
+        // The quiet one can be turned up by 10 dB at most.
+        assert!((after[0] - SAME).abs() < 1.0 && (after[2] - SAME).abs() < 1.0, "{after:?}");
+        assert!((after[1] - (before[1] + 10.0)).abs() < 1.0, "{before:?} {after:?}");
+        assert!(l[2 * part + 48_000..3 * part].iter().all(|v| *v == 0.0));
+        // After the film, something loud is caught within a second.
+        let mut c = Chain::new(&Plan::new(&Speaker { same: true, ..on(vec![]) }, 0.0));
+        let mut y = noise(part, 0.02);
+        y.extend(noise(3 * 48_000, 0.35));
+        let mut z = y.clone();
+        c.run(&mut y, &mut z);
+        let second = lufs(&y[part + 48_000..part + 96_000]);
+        assert!(second < SAME + 6.0, "still {second} LUFS after a second");
     }
 
     #[test]

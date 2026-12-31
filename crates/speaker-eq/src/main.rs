@@ -2,7 +2,7 @@
 
 use speaker_eq::{
     app, measure,
-    model::{READY, Settings, Speaker, sliders},
+    model::{READY, Settings, Speaker, sliders, write_apo},
     service, start,
     talk::{Ask, Client, Info, News},
 };
@@ -14,6 +14,8 @@ Speaker EQ: an equaliser for everything your speakers play
   speaker-eq                       open the window
   speaker-eq on | off | toggle     switch it for the speaker in use
   speaker-eq preset NAME           load a preset, for example \"Clear voices\"
+  speaker-eq next                  load the next preset
+  speaker-eq save FILE             write the curve as a file for Equalizer APO
   speaker-eq measure               hear the speaker in use with the microphone,
                                    and suggest a curve as a preset
       --check                      only listen, with the equaliser as it is
@@ -44,7 +46,8 @@ fn main() -> ExitCode {
             Ok(mut c) => c.ask(&Ask::Quit).map_err(|e| e.to_string()),
             Err(_) => Err("It is not running.".into()),
         },
-        [c @ ("on" | "off" | "toggle" | "status")] => command(c, ""),
+        [c @ ("on" | "off" | "toggle" | "status" | "next")] => command(c, ""),
+        ["save", file] => command("save", file),
         ["autostart", x @ ("on" | "off")] => start::enable(*x == "on"),
         ["preset", name] => command("preset", name),
         ["measure", rest @ ..] => measure(rest),
@@ -176,6 +179,15 @@ fn command(what: &str, name: &str) -> Result<(), String> {
     }
     let now = list.iter().find(|s| s.current).ok_or("No speaker is in use.")?;
     let mut s = settings.speakers.get(&now.node).cloned().unwrap_or_default();
+    if what == "save" {
+        std::fs::write(name, write_apo(&s)).map_err(|e| format!("{name}: {e}"))?;
+        println!("Saved the curve of {} as {name}", now.name);
+        return Ok(());
+    }
+    let names: Vec<String> = settings.presets.keys().cloned().chain(READY.iter().map(|r| r.0.to_string())).collect();
+    // After the last one comes the first again.
+    let after = names.iter().position(|n| Some(n) == s.preset.as_ref()).map_or(0, |i| (i + 1) % names.len());
+    let name = if what == "next" { names[after].as_str() } else { name };
     match what {
         "on" => s.on = true,
         "off" => s.on = false,

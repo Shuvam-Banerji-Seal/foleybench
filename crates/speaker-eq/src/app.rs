@@ -42,6 +42,7 @@ enum Event {
     /// A file was chosen: its name and what is inside.
     File(String, Result<String, String>),
     Calibration(String, Result<String, String>),
+    Note(String),
 }
 
 /// Listening to a speaker with a microphone.
@@ -314,6 +315,7 @@ impl App {
                     self.tries = 1;
                     self.try_at = Some(Instant::now() + Duration::from_millis(400));
                 }
+                Event::Note(text) => self.say(text),
                 Event::File(name, Ok(text)) => self.import(&name, &text),
                 Event::Calibration(name, text) => match text.as_deref().map(calibration) {
                     Ok(Some(c)) => {
@@ -476,6 +478,23 @@ impl App {
         ui.separator();
         if ui.button("Import a file of Equalizer APO or AutoEq…").clicked() {
             self.pick(ui.ctx().clone());
+            ui.close();
+        }
+        if ui
+            .button("Save this curve as a file…")
+            .on_hover_text("In the format of Equalizer APO, which many other equalisers read")
+            .clicked()
+        {
+            let (tx, ctx, text) = (self.news.0.clone(), ui.ctx().clone(), crate::model::write_apo(&self.speaker()));
+            let name = format!("{}.txt", self.speaker().preset.unwrap_or("My curve".into()).replace('/', "-"));
+            std::thread::spawn(move || {
+                let Some(p) = rfd::FileDialog::new().set_title("Save this curve").set_file_name(name).save_file() else { return };
+                let _ = tx.send(Event::Note(match std::fs::write(&p, text) {
+                    Ok(()) => format!("Saved as {}.", p.display()),
+                    Err(e) => format!("{} could not be written: {e}", p.display()),
+                }));
+                ctx.request_repaint();
+            });
             ui.close();
         }
         if ui.button("Stop the equaliser and quit").clicked() {
@@ -930,6 +949,8 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.checkbox(&mut s.night, "Night").on_hover_text("Evens out loud and quiet, so voices stay clear and effects do not wake anybody");
+            ui.checkbox(&mut s.same, "Same loudness")
+                .on_hover_text("Brings videos, music and calls to the same loudness. Loud ones get quieter, and quiet ones up to 10 dB louder. Turn the volume up once, then leave it.");
             ui.checkbox(&mut s.mono, "Mono").on_hover_text("Both speakers play the same. For one ear, or speakers far apart");
             ui.checkbox(&mut s.room, "Make room for boosts").on_hover_text(
                 "Boosts can push loud music past what a speaker can take. This turns everything down by as much. Without it, a limiter catches the peaks.",

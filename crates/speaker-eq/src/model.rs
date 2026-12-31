@@ -91,6 +91,8 @@ pub struct Speaker {
     pub mono: bool,
     /// Evens out loud and quiet.
     pub night: bool,
+    /// Brings everything to the same loudness, whatever plays it.
+    pub same: bool,
     /// Fuller sound at low volume, from 0 to 1.
     pub loudness: f32,
     /// Lets small speakers suggest lows they cannot play, from 0 to 1.
@@ -117,6 +119,7 @@ impl Default for Speaker {
             balance: 0.0,
             mono: false,
             night: false,
+            same: false,
             loudness: 0.0,
             deep: 0.0,
             width: 1.0,
@@ -205,6 +208,25 @@ pub const READY: [(&str, &str, [f32; 10]); 9] = [
     ("Quiet evening", "Fuller at low volume", [7.0, 5.0, 2.5, 0.5, 0.0, 0.0, 0.0, 1.0, 2.5, 3.5]),
 ];
 
+/// The points as a file for Equalizer APO, which many other apps read too.
+pub fn write_apo(s: &Speaker) -> String {
+    let own = Speaker { loudness: 0.0, room: true, ..s.clone() };
+    let mut out = format!("Preamp: {:.1} dB\n", s.level - own.headroom(0.0));
+    for (i, b) in s.bands.iter().enumerate() {
+        let kind = match b.shape {
+            Shape::Bell => "PK",
+            Shape::LowShelf => "LSC",
+            Shape::HighShelf => "HSC",
+            Shape::LowCut => "HPQ",
+            Shape::HighCut => "LPQ",
+            Shape::Notch => "NO",
+        };
+        let gain = if b.shape.has_gain() { format!(" Gain {:.1} dB", b.db) } else { String::new() };
+        out += &format!("Filter {}: {} {kind} Fc {:.0} Hz{gain} Q {:.2}\n", i + 1, if b.on { "ON" } else { "OFF" }, b.hz, b.q);
+    }
+    out
+}
+
 /// Reads the text format of Equalizer APO, which AutoEq and many forums use.
 /// Returns the level and the bands.
 pub fn parse_apo(text: &str) -> Option<(f32, Vec<Band>)> {
@@ -287,6 +309,16 @@ mod tests {
         assert_eq!((b[1].shape, b[1].db), (Shape::LowShelf, -2.0));
         assert_eq!((b[2].on, b[2].shape), (false, Shape::LowCut));
         assert!(parse_apo("hello").is_none());
+    }
+
+    #[test]
+    fn a_saved_file_reads_the_same_again() {
+        let mut bands: Vec<Band> = Shape::ALL.iter().enumerate().map(|(i, s)| Band::new(s.0, 100.0 * (i + 1) as f32, 0.0, 0.7)).collect();
+        (bands[0].db, bands[1].db, bands[2].db, bands[4].on) = (4.5, -3.0, 2.0, false);
+        let s = Speaker { bands: bands.clone(), ..Speaker::default() };
+        let (level, back) = parse_apo(&write_apo(&s)).unwrap();
+        assert_eq!(back, bands);
+        assert!((level + s.headroom(0.0)).abs() < 0.06);
     }
 
     #[test]

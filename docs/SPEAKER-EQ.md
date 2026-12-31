@@ -26,6 +26,7 @@ The bars behind the curve are what you hear right now, after the equaliser.
 | Width | How far apart left and right are. Voices in the middle stay as they are |
 | Headphone blend | Lets each ear hear some of the other side, as with speakers. Less tiring with headphones |
 | Night | Evens out loud and quiet, so voices stay clear and effects do not wake anybody |
+| Same loudness | Brings videos, music and calls to one loudness. Loud ones get quieter, quiet ones up to 10 dB louder, and the ups and downs inside the music stay. After a big jump to something quieter, it takes about ten seconds |
 | Mono | Both sides play the same |
 | Make room for boosts | A boost can push loud music past what a speaker can take. This turns everything down by as much, so it stays clean. Without it, a limiter catches the peaks |
 
@@ -56,6 +57,8 @@ Good for shortcuts of your desktop:
 ```sh
 speaker-eq toggle                # on or off, for the speaker in use
 speaker-eq preset "Clear voices"
+speaker-eq next                  # the next preset
+speaker-eq save curve.txt        # a file for Equalizer APO
 speaker-eq status
 speaker-eq autostart on          # start at every login
 ```

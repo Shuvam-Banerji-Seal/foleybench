@@ -17,6 +17,7 @@ Two sound apps for Linux, free and written in Rust:
 - **Fuller when quiet.** Ears lose bass at low volume. It gives it back, following the volume keys.
 - **Clean.** Boosts make room for themselves, and a limiter catches the rest.
 - **Out of the way.** Works with every program. Volume keys and your choice of speaker stay as they are, and it keeps going when the window is closed.
+- **One loudness for everything.** Videos, music and calls stop jumping in volume.
 - Bass for small speakers, width, a blend for headphones, night mode, balance, mono, your own presets, files from AutoEq and Equalizer APO, and commands for shortcuts.
 
 It needs PipeWire and WirePlumber 0.5 or later. **[Try it in your browser](https://shuvam-banerji-seal.github.io/foleybench/speaker-eq/)** · [How to use it](docs/SPEAKER-EQ.md) · [Download](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest)
@@ -95,7 +96,7 @@ foleybench measure *.wav
 
 ## How far along it is
 
-This is version 0.4. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
+This is version 0.5. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
 
 - The exports for After Effects, Blender, REAPER, Shotcut and Kdenlive have not been opened in those programs. The After Effects script ran in a stand-in, FCPXML passes Apple's definition, and OpenTimelineIO was read with the official library. [Reports are welcome](https://github.com/Shuvam-Banerji-Seal/foleybench/issues).
 - It was developed on Arch Linux with Hyprland. Other desktops should work, but have not been tested.
