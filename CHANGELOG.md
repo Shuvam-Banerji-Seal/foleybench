@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 (2026-12-31)
+## 0.3.2 (2026-12-31)
 
 - Speaker EQ: `speaker-eq autostart on` starts it at every login, like the setting in the window.
 

@@ -13,13 +13,14 @@ const LAPTOP: &str = "alsa_output.laptop";
 const BAR: &str = "bluez_output.bar";
 
 fn open(size: [f32; 2]) -> Harness<'static, App> {
-    let mut h = Harness::builder()
+    let b = Harness::builder()
         .with_size(size)
         .with_pixels_per_point(std::env::var("SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0))
         .with_max_steps(60)
-        .with_step_dt(1.0 / 60.0)
-        .wgpu()
-        .build_eframe(|cc| App::new(&cc.egui_ctx, true));
+        .with_step_dt(1.0 / 60.0);
+    // Only pictures need a graphics card, and test machines often have none.
+    let b = if std::env::var_os("SHOTS").is_some() { b.wgpu() } else { b };
+    let mut h = b.build_eframe(|cc| App::new(&cc.egui_ctx, true));
     let a = h.state_mut();
     let mut s = Settings::default();
     s.speakers.insert(LAPTOP.into(), Speaker { name: "Built-in Audio Analog Stereo".into(), ..Default::default() });
