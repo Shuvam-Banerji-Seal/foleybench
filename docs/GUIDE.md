@@ -84,6 +84,16 @@ A clip's effects come before its volume and fades. A track's effects come before
 
 **Add bus** makes a track that sums others. Set it as the output of tracks, or add sends to it, for example for a shared reverb. A compressor or gate can **listen to** another track, so music dips under a voice.
 
+### Plugins
+
+CLAP effects from `~/.clap`, `/usr/lib/clap` and the folders in **Settings > Plugins** appear under **Plugins** when you add an effect. You get a knob for every setting, and a search field when there are many. The plugin's own window is not shown.
+
+Each plugin runs in its own process. If one crashes, a message appears, the sound passes it unchanged, and **Start again** in the list of effects brings it back. Plugins add 85 ms of delay, which is made up for: everything stays in time, but a change to a knob is heard that much later.
+
+A project remembers the settings. It does not remember what a plugin keeps outside them, such as a loaded file. On a computer without the plugin, the sound passes unchanged and the settings are kept.
+
+`foleybench plugins` lists what was found, and why a file does not work.
+
 ## Speakers, delay and recording
 
 The speaker menu at the top right chooses the output for this app only.

@@ -49,6 +49,8 @@ pub trait Fx: Send {
     /// Gives a convolution the echo of its space. Allocates, so it is called
     /// before the effect reaches the audio thread.
     fn impulse(&mut self, _l: &[f32], _r: &[f32]) {}
+    /// Time does not matter: the result goes to a file. Waiting is allowed.
+    fn offline(&mut self) {}
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -161,13 +163,22 @@ pub struct Spec {
     pub presets: &'static [Preset],
     /// Can listen to another track.
     pub side: bool,
-    make: fn(f32) -> Box<dyn Fx>,
+    pub make: Make,
+}
+
+/// How an effect comes into being.
+pub enum Make {
+    Own(fn(f32) -> Box<dyn Fx>),
+    Other(Box<dyn Fn(f32) -> Box<dyn Fx> + Send + Sync>),
 }
 
 impl Spec {
     /// Makes the effect with every parameter at its default.
     pub fn make(&self, rate: f32) -> Box<dyn Fx> {
-        let mut fx = (self.make)(rate);
+        let mut fx = match &self.make {
+            Make::Own(f) => f(rate),
+            Make::Other(f) => f(rate),
+        };
         for (i, p) in self.params.iter().enumerate() {
             fx.set(i, p.default);
         }
@@ -191,13 +202,31 @@ static SPECS: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     v
 });
 
+/// Effects that were added while the program runs, such as plugins.
+static MORE: std::sync::RwLock<Vec<&'static Spec>> = std::sync::RwLock::new(vec![]);
+
+/// Adds an effect for the rest of the program's life.
+pub fn register(s: Spec) {
+    if let Ok(mut m) = MORE.write()
+        && !m.iter().any(|x| x.kind == s.kind)
+    {
+        m.push(Box::leak(Box::new(s)));
+    }
+}
+/// Effects from [`register`], by name.
+pub fn more() -> Vec<&'static Spec> {
+    let mut v = MORE.read().map(|m| m.clone()).unwrap_or_default();
+    v.sort_by_key(|s| s.name.to_lowercase());
+    v
+}
+
 /// All built-in effects, in menu order.
 pub fn specs() -> &'static [Spec] {
     &SPECS
 }
 
 pub fn spec(kind: &str) -> Option<&'static Spec> {
-    SPECS.iter().find(|s| s.kind == kind)
+    SPECS.iter().find(|s| s.kind == kind).or_else(|| MORE.read().ok()?.iter().find(|s| s.kind == kind).copied())
 }
 
 /// Moves to a new value over about 10 ms, so changes do not click.

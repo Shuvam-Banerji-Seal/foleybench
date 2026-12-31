@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 (2026-12-31)
+
+- **CLAP effects.** Plugins you have installed appear under Plugins. Each runs in its own process, so one that crashes cannot take your work with it. Their settings are shown as knobs; plugin windows are not shown yet.
+- **Draft sounds from the picture.** Places a sound on every cut and movement as a starting point.
+- **Sounds follow a changed video.** Swap in a new version of the video and the sounds move with their moments.
+- **Sound check.** Lists what could go wrong in the mix, such as clipping, harsh highs or an abrupt ending, and can repair several of these.
+- **Listening checks.** Hear the mix in mono, or as on a phone, on a laptop or from the next room.
+- Effect chains: ready-made ones, and your own.
+- Metronome and tap tempo.
+- Convolution reverb with built-in spaces or your own recordings, click repair, clipping repair, and a tape drift.
+- Spectrograms on clips.
+- Better whooshes and hits.
+- Sound output has real-time priority, so a busy computer no longer causes gaps.
+
 ## 0.1.0 (2026-12-31)
 
 First release.

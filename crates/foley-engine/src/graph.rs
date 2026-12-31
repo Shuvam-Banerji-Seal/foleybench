@@ -170,7 +170,8 @@ impl Graph {
     /// an edit during playback is not heard as a click. Does not allocate.
     pub fn adopt(&mut self, old: &mut Graph) {
         fn units(new: &mut [Unit], old: &mut [Unit]) {
-            for u in new {
+            // An effect that was made anew stays.
+            for u in new.iter_mut().filter(|u| u.slot.is_none()) {
                 if let Some(o) = old.iter_mut().find(|o| o.id == u.id && o.kind == u.kind && o.tag == u.tag && o.slot.is_some()) {
                     std::mem::swap(&mut u.slot, &mut o.slot);
                 }
@@ -207,6 +208,15 @@ impl Graph {
                 }
             }
             n.units.iter_mut().chain(n.clips.iter_mut().flat_map(|c| &mut c.units)).for_each(|u| u.apply(bpm));
+        }
+    }
+
+    /// Tells every effect that it may take its time.
+    pub fn offline(&mut self) {
+        for u in self.nodes.iter_mut().flat_map(|n| n.units.iter_mut().chain(n.clips.iter_mut().flat_map(|c| &mut c.units))) {
+            if let Some(s) = &mut u.slot {
+                s.fx.offline();
+            }
         }
     }
 

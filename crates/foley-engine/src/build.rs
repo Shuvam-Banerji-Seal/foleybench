@@ -18,13 +18,18 @@ pub struct Missing(pub PathBuf);
 #[derive(Default)]
 pub struct Builder {
     /// Effects running in the last graph that was handed over.
-    running: HashSet<(Id, &'static str, u64)>,
+    running: HashMap<(Id, &'static str, u64), usize>,
     /// Echoes of spaces that were built before.
     echoes: HashMap<u64, Arc<foley_dsp::convolve::Echo>>,
     meters: HashMap<Id, Arc<Meter>>,
 }
 
 impl Builder {
+    /// Has all effects of a kind made anew with the next graph.
+    pub fn renew(&mut self, kind: &str) {
+        self.running.retain(|(_, k, _), _| *k != kind);
+    }
+
     pub fn meter(&mut self, id: Id) -> Arc<Meter> {
         self.meters.entry(id).or_default().clone()
     }
@@ -73,17 +78,21 @@ impl Builder {
             // Until a file has loaded, this is another, silent effect.
             tag ^= echo.is_none() as u64;
         }
-        let reuse = !fresh && self.running.contains(&(e.id, s.kind, tag));
-        let mut slot = Slot::new(s, rate);
-        if let Some(x) = echo.filter(|_| !reuse) {
-            slot.fx.impulse(&x.0, &x.1);
-        }
-        let latency = slot.latency();
+        // An effect that is running already is taken over and not made again.
+        let known = self.running.get(&(e.id, s.kind, tag)).copied().filter(|_| !fresh);
+        let slot = known.is_none().then(|| {
+            let mut slot = Slot::new(s, rate);
+            if let Some(x) = &echo {
+                slot.fx.impulse(&x.0, &x.1);
+            }
+            Box::new(slot)
+        });
+        let latency = known.or(slot.as_ref().map(|s| s.latency())).unwrap_or(0);
         Some(Unit {
             id: e.id,
             kind: s.kind,
             tag,
-            slot: if reuse { None } else { Some(Box::new(slot)) },
+            slot,
             vals,
             on: e.on,
             mix: e.mix,
@@ -110,7 +119,7 @@ impl Builder {
         let place: HashMap<Id, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         let heard = heard(p);
         let mut nodes: Vec<Node> = Vec::with_capacity(order.len());
-        let mut running = HashSet::new();
+        let mut running = HashMap::new();
         for (i, id) in order.iter().enumerate() {
             let Some(t) = p.track(*id) else { continue };
             let mut clips = vec![];
@@ -167,7 +176,7 @@ impl Builder {
                 });
             }
             let units: Vec<Unit> = t.effects.iter().filter_map(|e| self.unit(pool, e, &t.lanes, ratef, &place, i, fresh)).collect();
-            running.extend(units.iter().chain(clips.iter().flat_map(|c| &c.units)).map(|u| (u.id, u.kind, u.tag)));
+            running.extend(units.iter().chain(clips.iter().flat_map(|c| &c.units)).map(|u| ((u.id, u.kind, u.tag), u.latency)));
 
             // Everything that flows into this one, lined up with the slowest.
             let mut inputs: Vec<(usize, f32, bool, i64)> = vec![];
@@ -227,6 +236,9 @@ impl Builder {
 
 fn tail(e: &Effect, rate: f32) -> f32 {
     let Some(s) = spec(&e.kind) else { return 0.0 };
+    if s.kind.starts_with("clap:") {
+        return 3.0;
+    }
     if s.kind == "convolve" {
         // Long enough for the largest space; silence is cut off afterwards.
         return 7.0;

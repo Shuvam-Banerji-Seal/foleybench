@@ -501,7 +501,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Duck under another track", &[("threshold", -35.0), ("ratio", 4.0), ("attack", 25.0), ("release", 450.0)]),
             ],
             side: true,
-            make: comp_new,
+            make: crate::Make::Own(comp_new),
         },
         Spec {
             kind: "limiter",
@@ -515,7 +515,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Safety", &[("ceiling", -1.0)]), ("Louder", &[("gain", 6.0), ("ceiling", -1.0), ("release", 60.0)])],
             side: false,
-            make: limiter_new,
+            make: crate::Make::Own(limiter_new),
         },
         Spec {
             kind: "gate",
@@ -534,7 +534,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Hard cut", &[("range", -90.0), ("release", 30.0)]),
             ],
             side: true,
-            make: gate_new,
+            make: crate::Make::Own(gate_new),
         },
         Spec {
             kind: "transient",
@@ -552,7 +552,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Shorter room", &[("sustain", -14.0)]),
             ],
             side: false,
-            make: transient_new,
+            make: crate::Make::Own(transient_new),
         },
         Spec {
             kind: "multiband",
@@ -574,7 +574,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Dense", &[("t1", -30.0), ("t2", -32.0), ("t3", -36.0), ("ratio", 4.0), ("out", 6.0)]),
             ],
             side: false,
-            make: multiband_new,
+            make: crate::Make::Own(multiband_new),
         },
         Spec {
             kind: "deess",
@@ -588,7 +588,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Light", &[("range", 4.0)]), ("Strong", &[("sense", -9.0), ("range", 14.0)])],
             side: false,
-            make: deess_new,
+            make: crate::Make::Own(deess_new),
         },
     ]
 }

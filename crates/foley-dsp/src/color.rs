@@ -380,7 +380,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Alien metal", &[("type", 2.0), ("drive", 20.0)]),
             ],
             side: false,
-            make: saturate_new,
+            make: crate::Make::Own(saturate_new),
         },
         Spec {
             kind: "crush",
@@ -390,7 +390,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             params: vec![p("bits", "Depth", 1.0, 16.0, 10.0, Bits), p("rate", "Rate", 200.0, 48000.0, 16000.0, Hz).log()],
             presets: &[("8-bit console", &[("bits", 6.0), ("rate", 11025.0)]), ("Broken", &[("bits", 3.0), ("rate", 2400.0)])],
             side: false,
-            make: crush_new,
+            make: crate::Make::Own(crush_new),
         },
         Spec {
             kind: "speaker",
@@ -407,7 +407,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Police megaphone", &[("type", 3.0), ("drive", 8.0)]),
             ],
             side: false,
-            make: speaker_new,
+            make: crate::Make::Own(speaker_new),
         },
         Spec {
             kind: "gain",
@@ -422,7 +422,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Mono", &[("route", 1.0)])],
             side: false,
-            make: gain_new,
+            make: crate::Make::Own(gain_new),
         },
     ]
 }

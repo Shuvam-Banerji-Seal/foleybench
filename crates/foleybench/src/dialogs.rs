@@ -588,6 +588,8 @@ impl Dialogs {
                         }
                     });
                 }
+                section(ui, t, "Plugins");
+                plugins(ui, s, t);
                 section(ui, t, "Shortcuts");
                 ui.horizontal(|ui| {
                     for (m, n) in Keymap::ALL {
@@ -689,7 +691,7 @@ impl Dialogs {
             .iter()
             .filter(|a| !matches!(a, Action::Palette))
             .map(|a| (a.name(), a.group().to_string(), Ok(*a)))
-            .chain(foley_dsp::specs().iter().map(|e| (e.name, format!("Add effect: {}", e.group), Err(e.kind))))
+            .chain(foley_dsp::specs().iter().chain(foley_dsp::more()).map(|e| (e.name, format!("Add effect: {}", e.group), Err(e.kind))))
             .filter(|(n, g, _)| words.iter().all(|w| n.to_lowercase().contains(w) || g.to_lowercase().contains(w)))
             .map(|(n, g, a)| (!n.to_lowercase().starts_with(&q), n, g, a))
             .collect();
@@ -826,4 +828,40 @@ fn ask(ui: &Ui, s: &mut Session, a: After) {
     if shut || cancel {
         s.ask = None;
     }
+}
+
+/// Which plugins there are, and where they are looked for.
+fn plugins(ui: &mut Ui, s: &mut Session, t: &Theme) {
+    let n = s.plugins.names.len();
+    let text = match n {
+        _ if s.finding_plugins() => "Looking for CLAP effects…".to_string(),
+        0 => "No CLAP effects found. They belong into ~/.clap or /usr/lib/clap.".into(),
+        1 => "1 CLAP effect found. It is under Plugins when you add an effect.".into(),
+        _ => format!("{n} CLAP effects found. They are under Plugins when you add an effect."),
+    };
+    ui.label(text).on_hover_text(s.plugins.names.join("\n"));
+    for (p, why) in &s.plugins.bad {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        ui.label(egui::RichText::new(format!("{name} does not work. {why}")).color(t.dim)).on_hover_text(p.display().to_string());
+    }
+    let mut gone = None;
+    for (i, f) in s.settings.plugin_folders.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(f.display().to_string());
+            if ui.small_button("Remove").clicked() {
+                gone = Some(i);
+            }
+        });
+    }
+    if let Some(i) = gone {
+        s.settings.plugin_folders.remove(i);
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Add a folder…").clicked() {
+            s.pick(|d| d.set_title("Folder with CLAP plugins").pick_folder().map(crate::session::Picked::Plugins));
+        }
+        if ui.add_enabled(!s.finding_plugins(), egui::Button::new("Look again")).clicked() {
+            s.find_plugins(true);
+        }
+    });
 }

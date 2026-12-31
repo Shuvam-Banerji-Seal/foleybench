@@ -214,7 +214,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Light", &[("amount", 6.0)]), ("Strong", &[("amount", 24.0), ("sense", 4.0)])],
             side: false,
-            make: denoise_new,
+            make: crate::Make::Own(denoise_new),
         },
         Spec {
             kind: "dehum",
@@ -228,7 +228,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Buzz", &[("count", 10.0), ("depth", -48.0)])],
             side: false,
-            make: dehum_new,
+            make: crate::Make::Own(dehum_new),
         },
     ]
 }

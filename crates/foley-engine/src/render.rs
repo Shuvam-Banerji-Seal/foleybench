@@ -62,7 +62,8 @@ pub fn prepare(p: &Project, pool: &mut Pool, o: &Render) -> Job {
         (m.effects, m.gain_db, m.pan, m.width) = (vec![], 0.0, 0.0, 1.0);
         m.lanes.clear();
     }
-    let (graph, missing) = Builder::default().build(&p, pool, true);
+    let (mut graph, missing) = Builder::default().build(&p, pool, true);
+    graph.offline();
     let rate = pool.rate;
     let (from, to) = o.range.unwrap_or((Time::ZERO, p.end()));
     let (from, to) = (from.samples(rate), to.samples(rate));

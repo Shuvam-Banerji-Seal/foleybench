@@ -308,7 +308,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Subtle", &[("depth", 0.2), ("rate", 0.4)]), ("Seasick", &[("depth", 1.0), ("rate", 2.5)])],
             side: false,
-            make: chorus_new::<false>,
+            make: crate::Make::Own(chorus_new::<false>),
         },
         Spec {
             kind: "flanger",
@@ -326,7 +326,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Robot", &[("rate", 0.02), ("depth", 0.1), ("back", 0.93)]),
             ],
             side: false,
-            make: chorus_new::<true>,
+            make: crate::Make::Own(chorus_new::<true>),
         },
         Spec {
             kind: "phaser",
@@ -341,7 +341,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Slow swirl", &[("rate", 0.12), ("back", 0.6)])],
             side: false,
-            make: phaser_new,
+            make: crate::Make::Own(phaser_new),
         },
         Spec {
             kind: "tremolo",
@@ -361,7 +361,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Pumping", &[("shape", 3.0), ("sync", 2.0), ("depth", 0.9)]),
             ],
             side: false,
-            make: tremolo_new,
+            make: crate::Make::Own(tremolo_new),
         },
         Spec {
             kind: "ring",
@@ -371,7 +371,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             params: vec![p("freq", "Frequency", 1.0, 8000.0, 220.0, Hz).log()],
             presets: &[("Robot voice", &[("freq", 45.0)]), ("Bell", &[("freq", 1370.0)])],
             side: false,
-            make: ring_new,
+            make: crate::Make::Own(ring_new),
         },
         Spec {
             kind: "pitch",
@@ -385,7 +385,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Octave down", &[("pitch", -12.0)]),
             ],
             side: false,
-            make: pitch_new,
+            make: crate::Make::Own(pitch_new),
         },
         Spec {
             kind: "doppler",
@@ -400,7 +400,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Close and dramatic", &[("near", 1.5), ("amount", 2.0)])],
             side: false,
-            make: doppler_new,
+            make: crate::Make::Own(doppler_new),
         },
     ]
 }

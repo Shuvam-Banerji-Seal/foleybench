@@ -1786,6 +1786,19 @@ pub fn effect_menu(ui: &mut Ui, mut add: impl FnMut(&str)) {
             }
         });
     }
+    let more = foley_dsp::more();
+    if !more.is_empty() {
+        ui.menu_button("Plugins", |ui| {
+            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                for e in more {
+                    if ui.button(e.name).on_hover_text(e.help).clicked() {
+                        add(e.kind);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
 }
 
 // ---- Dropping files -------------------------------------------------------

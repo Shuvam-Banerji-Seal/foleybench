@@ -246,6 +246,8 @@ Each milestone ends in a state that can be used and pushed.
 
 ### M11: Plugins
 
+*Status in 0.2: steps for CLAP effects are done, with pipes instead of shared memory and generated controls. Plugin windows, saved plugin state and LV2 are open.*
+
 1. Separate plugin process with shared memory; measure the added delay.
 2. CLAP: scan, load, parameters, state, windows.
 3. LV2: scan, load, generated controls, state.

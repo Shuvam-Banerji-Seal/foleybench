@@ -269,7 +269,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Metal box", &[("size", 0.15), ("decay", 0.9), ("damp", 16000.0), ("motion", 0.0)]),
             ],
             side: false,
-            make: reverb_new,
+            make: crate::Make::Own(reverb_new),
         },
         Spec {
             kind: "delay",
@@ -292,7 +292,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Worn tape", &[("time", 380.0), ("feedback", 0.55), ("high", 3200.0), ("drift", 0.7)]),
             ],
             side: false,
-            make: delay_new,
+            make: crate::Make::Own(delay_new),
         },
         Spec {
             kind: "width",
@@ -302,7 +302,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             params: vec![p("width", "Width", 0.0, 2.0, 1.0, Percent), p("mono", "Mono below", 20.0, 500.0, 20.0, Hz).log()],
             presets: &[("Mono", &[("width", 0.0)]), ("Wide, solid bass", &[("width", 1.5), ("mono", 140.0)])],
             side: false,
-            make: width_new,
+            make: crate::Make::Own(width_new),
         },
     ]
 }

@@ -386,7 +386,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Make room for a voice", &[("g4", -3.0), ("f4", 1000.0), ("g5", -4.0), ("f5", 2500.0), ("q5", 0.7)]),
             ],
             side: false,
-            make: eq_new,
+            make: crate::Make::Own(eq_new),
         },
         Spec {
             kind: "filter",
@@ -405,7 +405,7 @@ pub(crate) fn specs() -> Vec<Spec> {
                 ("Whistling sweep", &[("type", 2.0), ("cutoff", 1500.0), ("res", 6.0)]),
             ],
             side: false,
-            make: filter_new,
+            make: crate::Make::Own(filter_new),
         },
         Spec {
             kind: "tone",
@@ -419,7 +419,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ],
             presets: &[("Warmer", &[("tilt", -3.0)]), ("Brighter", &[("tilt", 3.0)]), ("Smile", &[("bass", 4.0), ("treble", 4.0)])],
             side: false,
-            make: tone_new,
+            make: crate::Make::Own(tone_new),
         },
     ]
 }

@@ -32,6 +32,7 @@ Foleybench puts sound to motion graphics.
       --seconds N --pitch 0..1 --bright 0..1 --peak 0..1 --room 0..1 --seed N
   foleybench demo FOLDER                 write a sample project
   foleybench outputs                     list sound outputs
+  foleybench plugins [--again]           list CLAP effects, and files that do not work
   foleybench play FILE [--output ID] [--volume PERCENT]
   foleybench delay [--output ID] [--volume PERCENT]
                                          measure how late a speaker is, with the microphone
@@ -75,6 +76,9 @@ impl Args {
 
 pub fn run() -> ExitCode {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
+    if a.first().is_some_and(|x| x == foley_plugins::RUN || x == foley_plugins::SCAN) {
+        return foley_plugins::worker(&a);
+    }
     let done = match a.first().map(|s| s.as_str()) {
         Some("--help" | "-h" | "help") => {
             say!("{HELP}");
@@ -84,7 +88,10 @@ pub fn run() -> ExitCode {
             say!("foleybench {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(c @ ("render" | "stems" | "measure" | "inspect" | "make" | "convert" | "keys" | "demo" | "delay" | "outputs" | "play")) => {
+        Some(
+            c @ ("render" | "stems" | "measure" | "inspect" | "make" | "convert" | "keys" | "demo" | "delay" | "outputs" | "play"
+            | "plugins"),
+        ) => {
             let c = c.to_string();
             a.remove(0);
             command(&c, Args(a))
@@ -134,6 +141,14 @@ fn show(l: &loudness::Loudness) -> String {
 
 fn open(path: &Path) -> Result<(Project, Pool), String> {
     let p = load(path).map_err(|e| e.to_string())?;
+    let racks = p.tracks.iter().chain([&p.master]).flat_map(|t| t.effects.iter().chain(t.clips.iter().flat_map(|c| &c.effects)));
+    let foreign: std::collections::BTreeSet<&str> = racks.map(|e| e.kind.as_str()).filter(|k| k.starts_with("clap:")).collect();
+    if !foreign.is_empty() {
+        crate::plugins::scan(&crate::plugins::folders(&Settings::load()));
+        for k in foreign.iter().filter(|k| foley_dsp::spec(k).is_none()) {
+            eprintln!("warning: the plugin {} is not installed", &k[5..]);
+        }
+    }
     let mut pool = Pool::new(RATE, || {});
     p.media.values().for_each(|m| pool.request(&m.path));
     for (_, e) in pool.wait() {
@@ -147,6 +162,24 @@ fn command(name: &str, mut a: Args) -> Result<(), String> {
         "outputs" => {
             for d in device::outputs() {
                 say!("{}\n    {}", d.name, d.id);
+            }
+            Ok(())
+        }
+        "plugins" => {
+            let again = a.flag("--again");
+            a.end(0)?;
+            if again {
+                crate::plugins::forget();
+            }
+            let found = crate::plugins::scan(&crate::plugins::folders(&Settings::load()));
+            for s in foley_dsp::more() {
+                say!("{}   {}, {} settings", s.name, &s.kind[5..], s.params.len());
+            }
+            for (p, why) in &found.bad {
+                say!("does not work: {}\n    {why}", p.display());
+            }
+            if found.names.is_empty() && found.bad.is_empty() {
+                say!("No CLAP effects were found.");
             }
             Ok(())
         }

@@ -261,7 +261,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             ("Inside a tank", &[("space", 5.0)]),
         ],
         side: false,
-        make: convolve_new,
+        make: crate::Make::Own(convolve_new),
     }]
 }
 

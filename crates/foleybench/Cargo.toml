@@ -21,6 +21,7 @@ foley-dsp.workspace = true
 foley-engine.workspace = true
 foley-link.workspace = true
 foley-media.workspace = true
+foley-plugins.workspace = true
 rfd = "0.18"
 serde.workspace = true
 serde_json.workspace = true

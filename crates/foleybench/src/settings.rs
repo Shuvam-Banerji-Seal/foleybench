@@ -66,6 +66,8 @@ pub struct Settings {
     /// Extra delay per output, in milliseconds, found by measuring.
     pub delay: BTreeMap<String, f32>,
     pub folders: Vec<PathBuf>,
+    /// Where to look for plugins besides the usual places.
+    pub plugin_folders: Vec<PathBuf>,
     pub liked: BTreeSet<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub format: Format,
@@ -103,6 +105,7 @@ impl Default for Settings {
             volume: 1.0,
             delay: BTreeMap::new(),
             folders: vec![],
+            plugin_folders: vec![],
             liked: BTreeSet::new(),
             recent: vec![],
             format: Format::Wav,

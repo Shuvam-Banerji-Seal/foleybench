@@ -1,0 +1,21 @@
+[package]
+name = "foley-plugins"
+description = "Hosts CLAP effects for Foleybench, each in its own process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clack-extensions = { version = "0.2", features = ["audio-ports", "clack-host", "latency", "params"] }
+clack-host = "0.2"
+foley-dsp.workspace = true
+rustix = { version = "1", features = ["event", "fs", "pipe", "stdio"] }
+serde.workspace = true
+serde_json.workspace = true
+
+# Loading a plugin means running foreign code, which is only done in the worker.
+[lints.rust]
+unsafe_code = "deny"

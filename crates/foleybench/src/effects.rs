@@ -51,7 +51,10 @@ pub fn rack(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack) {
     }
     let mut to = None;
     for (i, e) in list.iter().enumerate() {
-        let Some(sp) = spec(&e.kind) else { continue };
+        let Some(sp) = spec(&e.kind) else {
+            absent(ui, s, t, place, e);
+            continue;
+        };
         let r = ui.push_id(e.id, |ui| card(ui, s, t, place, e, sp, i)).response;
         // Dropping another card here puts it before this one.
         if let Some(m) = r.dnd_hover_payload::<Moved>()
@@ -75,6 +78,28 @@ pub fn rack(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack) {
             }
         });
     }
+}
+
+/// A plugin this computer does not have. Its settings are kept.
+fn absent(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect) {
+    let name = e.kind.strip_prefix("clap:").unwrap_or(&e.kind);
+    egui::Frame::new().fill(t.raised).corner_radius(7).inner_margin(egui::Margin::symmetric(8, 6)).stroke(Stroke::new(1.0, t.line)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let text = if s.finding_plugins() { format!("Looking for {name}…") } else { format!("{name} is not installed") };
+                ui.add(egui::Label::new(egui::RichText::new(text).color(t.dim)).truncate())
+                    .on_hover_text("The sound passes unchanged. Its settings stay in the project for when the plugin is there again.");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon(ui, t, ph::X, "Remove", false).clicked() {
+                        s.history.edit("Remove effect", |p| p.remove_effect(place, e.id));
+                    }
+                });
+            });
+        },
+    );
+    ui.add_space(3.0);
 }
 
 /// Whole racks: ready-made, saved, and saving this one.
@@ -181,6 +206,14 @@ fn card(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'
             ui.painter().rect_filled(Rect::from_min_max(pos2(r.right() - w, r.top()), r.max), 2, t.accent);
             q.on_hover_text(format!("Turned down by {cut:.1} dB"));
         }
+        if sp.kind.starts_with("clap:") && s.crashed.iter().any(|n| n == sp.name) {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("It stopped working.").color(t.bad));
+                if ui.button("Start again").clicked() {
+                    s.restart_plugin(sp);
+                }
+            });
+        }
         match sp.kind {
             "eq" => eq(ui, s, t, place, e, sp),
             "compressor" => {
@@ -217,10 +250,38 @@ fn card(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'
                 });
                 knobs(ui, s, t, place, e, sp, |_| true);
             }
+            _ if sp.params.len() > MANY => many(ui, s, t, place, e, sp),
             _ => knobs(ui, s, t, place, e, sp, |_| true),
         }
     });
     ui.add_space(3.0);
+}
+
+/// More settings than this get a search field.
+const MANY: usize = 18;
+
+/// Plugins can have hundreds of settings. Those that were changed come first.
+fn many(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'static Spec) {
+    let key = ui.scope_id().with("find");
+    let (mut find, mut all) = ui.data(|m| m.get_temp::<(String, bool)>(key)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut find).hint_text("Find a setting").desired_width(ui.available_width() - 90.0))
+            .accessible_name("Find a setting");
+        ui.toggle_value(&mut all, format!("All {}", sp.params.len()));
+    });
+    let words = find.to_lowercase();
+    let mut left = if all { usize::MAX } else { MANY };
+    let mut list: Vec<&str> = vec![];
+    for changed in [true, false] {
+        for q in sp.params.iter().filter(|q| e.params.contains_key(q.id) == changed && q.name.to_lowercase().contains(&words)) {
+            if left > 0 {
+                left -= 1;
+                list.push(q.id);
+            }
+        }
+    }
+    knobs(ui, s, t, place, e, sp, |id| list.contains(&id));
+    ui.data_mut(|m| m.insert_temp(key, (find, all)));
 }
 
 fn more(ui: &mut Ui, s: &mut Session, place: Rack, e: &Effect, sp: &'static Spec) {

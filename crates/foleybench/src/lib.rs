@@ -10,6 +10,7 @@ mod dialogs;
 mod effects;
 pub mod library;
 mod panels;
+mod plugins;
 pub mod session;
 pub mod settings;
 pub mod theme;

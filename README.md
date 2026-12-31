@@ -14,7 +14,7 @@ Put sound to motion graphics, on Linux. Load your video, drop sounds on the hits
 - **Keeps picture and sound together.** The preview follows what you *hear*, not what the computer sends. One click measures how late your speaker really is, Bluetooth included.
 - **Helps you hit.** Cuts in the video are found for you, a lane shows where the picture moves, and sounds can snap by their loudest moment.
 - **Makes sounds.** 28 kinds of whooshes, hits, clicks, chimes and textures from a few sliders, with no licence to check.
-- **Mixes.** 25 built-in effects, buses, sends, side-chaining, and delay compensation. Loudness of the whole mix is measured after every change.
+- **Mixes.** 28 built-in effects, your CLAP plugins, buses, sends, side-chaining, and delay compensation. Loudness of the whole mix is measured after every change.
 - **Records.** Voice or foley straight onto a track, placed where you heard it.
 - **Exports.** WAV, AIFF, FLAC, MP3, AAC, Opus, Ogg, stems, or a copy of your video with the new sound and the untouched picture, at the loudness a platform asks for.
 - **Works with others.** After Effects, Blender, Resolve, Final Cut, REAPER, Shotcut, Kdenlive and OpenTimelineIO. Turns sound into keyframes for your animation.
@@ -70,11 +70,11 @@ foleybench measure *.wav
 
 ## How far along it is
 
-This is version 0.1. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
+This is version 0.2. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
 
 - The exports for After Effects, Blender, REAPER, Shotcut and Kdenlive have not been opened in those programs. The After Effects script ran in a stand-in, FCPXML passes Apple's definition, and OpenTimelineIO was read with the official library. [Reports are welcome](https://github.com/Shuvam-Banerji-Seal/foleybench/issues).
 - It was developed on Arch Linux with Hyprland. Other desktops should work, but have not been tested.
-- Plugins (CLAP, LV2) are planned and not there yet.
+- CLAP effects work, but their own windows are not shown; you get knobs for every setting. The LSP and Dragonfly plugins load, and a mix through the LSP equaliser was compared sample by sample. Others have not been tried. What a plugin keeps outside its settings, such as a loaded file, is not saved. LV2 and VST3 are not there.
 
 See the [plan](docs/PLAN.md) and the [feature list](docs/FEATURES.md).
 

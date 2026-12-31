@@ -134,7 +134,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             params: vec![p("sense", "Strength", 1.0, 20.0, 5.0, None).log()],
             presets: &[("Careful", &[("sense", 2.5)]), ("Old record", &[("sense", 12.0)])],
             side: false,
-            make: mend_new::<false>,
+            make: crate::Make::Own(mend_new::<false>),
         },
         Spec {
             kind: "declip",
@@ -144,7 +144,7 @@ pub(crate) fn specs() -> Vec<Spec> {
             params: vec![p("level", "Cut at", -24.0, 0.0, -0.2, Db)],
             presets: &[],
             side: false,
-            make: mend_new::<true>,
+            make: crate::Make::Own(mend_new::<true>),
         },
     ]
 }

@@ -79,6 +79,7 @@ pub enum Picked {
     Relink(PathBuf),
     Video(PathBuf),
     Echo(Rack, Id, PathBuf),
+    Plugins(PathBuf),
 }
 
 /// The finished mix, drawn on the master row.
@@ -209,6 +210,10 @@ pub struct Session {
     pub inputs: Vec<device::Info>,
     pub devices: Vec<device::Info>,
     retry_at: Option<Instant>,
+    pub plugins: crate::plugins::Found,
+    /// Names of plugins that crashed and were not started again.
+    pub crashed: Vec<String>,
+    looking: Option<Receiver<crate::plugins::Found>>,
     built: Option<Arc<Project>>,
     dirty: bool,
     saved_auto: (Instant, Option<Arc<Project>>),
@@ -276,6 +281,9 @@ impl Session {
             inputs: vec![],
             devices: vec![],
             retry_at: None,
+            plugins: Default::default(),
+            crashed: vec![],
+            looking: None,
             built: None,
             dirty: true,
             saved_auto: (Instant::now(), None),
@@ -286,7 +294,50 @@ impl Session {
         };
         s.ctl.volume(loud(s.settings.volume));
         s.open_output();
+        if !silent {
+            s.find_plugins(false);
+        }
         s
+    }
+
+    /// Looks for plugins in the background.
+    pub fn find_plugins(&mut self, again: bool) {
+        if again {
+            crate::plugins::forget();
+        }
+        let (tx, rx) = channel();
+        let (folders, wake) = (crate::plugins::folders(&self.settings), self.wake.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::plugins::scan(&folders));
+            wake();
+        });
+        self.looking = Some(rx);
+    }
+    pub fn finding_plugins(&self) -> bool {
+        self.looking.is_some()
+    }
+
+    fn poll_plugins(&mut self) {
+        if let Some(found) = self.looking.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.looking = None;
+            // A project may be open that uses them already.
+            self.dirty |= !found.names.is_empty();
+            self.mixed = None;
+            self.plugins = found;
+        }
+        for name in foley_plugins::crashed() {
+            self.complain(format!("{name} stopped working. The sound passes it unchanged. You can start it again in the list of effects."));
+            if !self.crashed.contains(&name) {
+                self.crashed.push(name);
+            }
+        }
+    }
+
+    /// Starts a plugin that crashed again.
+    pub fn restart_plugin(&mut self, s: &foley_dsp::Spec) {
+        self.crashed.retain(|n| n != s.name);
+        self.builder.renew(s.kind);
+        self.dirty = true;
     }
 
     pub fn project(&self) -> &Arc<Project> {
@@ -535,6 +586,7 @@ impl Session {
         self.poll_audition();
         self.poll_take();
         self.poll_measuring();
+        self.poll_plugins();
         if self.output.as_ref().is_some_and(|o| o.is_lost()) {
             let name = self.output.as_ref().map(|o| o.info.name.clone()).unwrap_or_default();
             self.output = None;
@@ -773,6 +825,11 @@ impl Session {
                 Picked::Collect(p) => self.collect(&p),
                 Picked::Relink(p) => self.relink(&p),
                 Picked::Video(p) => self.replace_video(&p),
+                Picked::Plugins(p) => {
+                    self.settings.plugin_folders.push(p);
+                    self.settings.save();
+                    self.find_plugins(false);
+                }
                 Picked::Echo(place, id, path) => {
                     self.pool.request(&path);
                     self.history.edit("Load a space", |p| {
