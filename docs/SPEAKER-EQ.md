@@ -71,6 +71,8 @@ It needs PipeWire and WirePlumber 0.5 or later. WirePlumber puts it between all 
 
 It adds about 2 ms of delay. When it is switched off, sound passes through unchanged, bit for bit. Speakers that never had an equaliser are left alone.
 
+**Combined outputs**, which play on several speakers at once, are left as they are and play without the equaliser. A speaker that is part of one gets its equaliser while it is your output by itself.
+
 It works with two channels, and stays away from outputs with more, so surround sound is not folded down.
 
 Settings are in `~/.config/speaker-eq/settings.json`.

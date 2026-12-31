@@ -359,6 +359,10 @@ impl App {
                 });
                 return;
             }
+            if self.speaker().on && self.info().is_some_and(|i| i.shared && !i.current) {
+                ui.label(RichText::new("This speaker is also part of a combined output. The equaliser works here once you choose this speaker itself as your output.").color(t.dim));
+                ui.add_space(4.0);
+            }
             let size = ui.available_size();
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
@@ -1128,7 +1132,7 @@ impl App {
             // The speaker has to be heard as it is.
             let s = self.settings.speakers.get(&l.node).cloned().unwrap_or_default();
             if s.on {
-                self.put(l.node.clone(), Speaker { on: false, ..s.clone() });
+                self.put(l.node.clone(), Speaker { skip: true, ..s.clone() });
                 l.resume = Some(s);
             }
             let ((tx, news), stop) = (channel(), Arc::new(AtomicBool::new(false)));

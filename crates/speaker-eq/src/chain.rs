@@ -38,7 +38,7 @@ impl Plan {
         }
         let b = s.balance.clamp(-1.0, 1.0);
         Plan {
-            on: s.on,
+            on: s.on && !s.skip,
             bands,
             gain: gain(s.level - s.headroom(volume)),
             sides: [1.0 - b.max(0.0), 1.0 + b.min(0.0)],

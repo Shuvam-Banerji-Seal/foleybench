@@ -22,6 +22,8 @@ pub enum Ask {
     Hello(#[serde(skip)] u64),
     Speaker(#[serde(skip)] u64, String, Speaker),
     Presets(#[serde(skip)] u64, BTreeMap<String, Vec<Band>>),
+    /// Whoever asked before has left. The server says this by itself.
+    Gone,
     Quit,
 }
 
@@ -37,6 +39,9 @@ pub struct Info {
     pub current: bool,
     /// The equaliser is in front of it.
     pub running: bool,
+    /// Part of a combined output, so it only gets an equaliser while it is the
+    /// one in use.
+    pub shared: bool,
     /// In decibels, as set by the volume keys.
     pub volume: f32,
     pub channels: u32,
@@ -88,13 +93,14 @@ impl Server {
                                 }
                             }
                             Ask::Speaker(i, ..) | Ask::Presets(i, _) => *i = id,
-                            Ask::Quit => {}
+                            Ask::Gone | Ask::Quit => {}
                         }
                         hear(ask);
                     }
                     if let Ok(mut l) = all.lock() {
                         l.retain(|x| x.0 != id);
                     }
+                    hear(Ask::Gone);
                 });
             }
         });

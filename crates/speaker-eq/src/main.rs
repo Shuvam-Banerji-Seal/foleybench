@@ -121,7 +121,7 @@ fn measure(args: &[&str]) -> Result<(), String> {
     // It has to be heard as it is.
     let hide = s.on && !check;
     if hide {
-        c.ask(&Ask::Speaker(0, now.node.clone(), Speaker { on: false, ..s.clone() })).map_err(text)?;
+        c.ask(&Ask::Speaker(0, now.node.clone(), Speaker { skip: true, ..s.clone() })).map_err(text)?;
     }
     println!("{} plays a rising tone three times. Put the microphone where you listen, and stay quiet.", now.name);
     let mut last = None;

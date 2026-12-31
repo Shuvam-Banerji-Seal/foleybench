@@ -77,6 +77,7 @@ struct Filter {
     tap: rtrb::Consumer<f32>,
     meters: Arc<Meters>,
     spectrum: Spectrum,
+    fixed: bool,
 }
 
 fn format() -> Result<Vec<u8>, Failure> {
@@ -105,7 +106,10 @@ fn write(from: &[f32], to: &mut [u8]) {
 }
 
 impl Filter {
-    fn new(core: &pw::core::CoreRc, target: &str, name: &str, plan: &Plan) -> Result<Self, Failure> {
+    /// `fixed` puts it in front of everything that plays on the speaker.
+    /// Otherwise only in front of what plays on the system's default output,
+    /// see [`World::branched`].
+    fn new(core: &pw::core::CoreRc, target: &str, name: &str, fixed: bool, plan: &Plan) -> Result<Self, Failure> {
         let (plans, plans_in) = rtrb::RingBuffer::new(64);
         let (tap_out, tap) = rtrb::RingBuffer::new(1 << 14);
         let meters = Arc::new(Meters::default());
@@ -154,10 +158,7 @@ impl Filter {
             })
             .register()?;
 
-        let input = StreamRc::new(
-            core.clone(),
-            "Speaker EQ",
-            properties! {
+        let mut about = properties! {
                 *keys::MEDIA_TYPE => "Audio",
                 *keys::MEDIA_CATEGORY => "Capture",
                 *keys::MEDIA_CLASS => "Audio/Sink",
@@ -168,10 +169,12 @@ impl Filter {
                 "node.link-group" => group.clone(),
                 "filter.smart" => "true",
                 "filter.smart.name" => group,
-                "filter.smart.target" => format!("{{ \"node.name\": {quoted} }}"),
                 "audio.position" => "[ FL FR ]",
-            },
-        )?;
+        };
+        if fixed {
+            about.insert("filter.smart.target", format!("{{ \"node.name\": {quoted} }}"));
+        }
+        let input = StreamRc::new(core.clone(), "Speaker EQ", about)?;
         let next = output.clone();
         let seen = meters.clone();
         let fed = input
@@ -213,7 +216,7 @@ impl Filter {
         let params = || Pod::from_bytes(&pod).ok_or("the sound format is not valid");
         input.connect(spa::utils::Direction::Input, None, flags, &mut [params()?])?;
         output.connect(spa::utils::Direction::Output, None, flags | StreamFlags::TRIGGER, &mut [params()?])?;
-        Ok(Filter { _listeners: (fed, heard), _streams: (input, output), plans, tap, meters, spectrum: Spectrum::new(RATE, BARS) })
+        Ok(Filter { _listeners: (fed, heard), _streams: (input, output), plans, tap, meters, spectrum: Spectrum::new(RATE, BARS), fixed })
     }
 }
 
@@ -230,6 +233,8 @@ struct Sink {
     part: i32,
     /// Something is in its headphone socket.
     headphones: bool,
+    /// When it appeared.
+    since: Instant,
 }
 
 impl Sink {
@@ -253,6 +258,8 @@ struct World {
     ports: RefCell<BTreeMap<(u32, i32), String>>,
     /// Devices that changed. They do not say what, so they have to be asked.
     ask: RefCell<Vec<u32>>,
+    /// Streams that belong to one speaker for good, and which one.
+    fixed: RefCell<BTreeMap<u32, String>>,
 }
 
 impl World {
@@ -263,6 +270,16 @@ impl World {
             self.turned.set(true);
         }
     }
+    /// Whether a combined output plays on this speaker, among others.
+    ///
+    /// Its branches must not be moved. WirePlumber would link them to a filter
+    /// as well as to the speaker, so the sound would play twice, and delete
+    /// them when the filter goes away. It leaves them alone when the filter has
+    /// no target of its own.
+    fn branched(&self, node: &str) -> bool {
+        self.fixed.borrow().values().any(|t| t == node)
+    }
+
     /// Notices what is plugged in.
     fn plug(&self) {
         let ports = self.ports.borrow();
@@ -415,6 +432,25 @@ fn connected(
                     devices.borrow_mut().insert(id, (d, l));
                     return;
                 }
+                if p.get("media.class") == Some("Stream/Output/Audio")
+                    && !p.get("node.name").is_some_and(|n| n.starts_with("speaker-eq-out."))
+                {
+                    let Some(n) = registry.upgrade().and_then(|r| r.bind::<Node, _>(g).ok()) else { return };
+                    let (id, w) = (g.id, world.clone());
+                    let l = n
+                        .add_listener_local()
+                        .info(move |i| {
+                            let Some(p) = i.props() else { return };
+                            if p.get("node.dont-reconnect") == Some("true")
+                                && let Some(t) = p.get("target.object").or(p.get("node.target"))
+                            {
+                                w.fixed.borrow_mut().insert(id, t.into());
+                            }
+                        })
+                        .register();
+                    nodes.borrow_mut().insert(id, (n, l));
+                    return;
+                }
                 // Real speakers belong to a device. Virtual ones do not.
                 let Some(node) = p.get("node.name").filter(|_| p.get("media.class") == Some("Audio/Sink") && p.get("device.id").is_some())
                 else {
@@ -430,6 +466,7 @@ fn connected(
                     device: p.get("device.id").and_then(|d| d.parse().ok()).unwrap_or(0),
                     part: -1,
                     headphones: false,
+                    since: Instant::now(),
                 });
                 world.changed.set(true);
                 // Volume and channels are not in the list, so ask the node.
@@ -460,6 +497,7 @@ fn connected(
             let (world, nodes, devices) = (world.clone(), nodes.clone(), devices.clone());
             move |id| {
                 nodes.borrow_mut().remove(&id);
+                world.fixed.borrow_mut().remove(&id);
                 if devices.borrow_mut().remove(&id).is_some() {
                     world.ports.borrow_mut().retain(|k, _| k.0 != id);
                 }
@@ -475,10 +513,19 @@ fn connected(
 
     let mut filters: BTreeMap<String, Filter> = BTreeMap::new();
     let mut looked = Instant::now();
+    // A speaker has just appeared, and what belongs to it may still follow.
+    let mut settling = false;
     world.changed.set(true);
     loop {
         let busy = server.watchers() > 0;
-        main.loop_().iterate(Timeout::Finite(if busy { Duration::from_millis(33) } else { Duration::from_millis(1000) }));
+        let wait = if busy {
+            33
+        } else if settling {
+            100
+        } else {
+            1000
+        };
+        main.loop_().iterate(Timeout::Finite(Duration::from_millis(wait)));
         if lost.get() {
             return Ok(false);
         }
@@ -512,6 +559,19 @@ fn connected(
                     world.changed.set(true);
                     from
                 }
+                Ask::Gone => {
+                    // A window that crashed, or a command that was stopped, must
+                    // not leave a speaker without its equaliser.
+                    let mut any = false;
+                    for s in settings.speakers.values_mut().filter(|s| s.plain || s.skip) {
+                        (s.plain, s.skip, any) = (false, false, true);
+                    }
+                    if any {
+                        world.turned.set(true);
+                        server.send(&News::Settings(settings.clone()));
+                    }
+                    continue;
+                }
                 Ask::Presets(from, p) => {
                     settings.presets = p;
                     from
@@ -539,17 +599,27 @@ fn connected(
                 }
             }
         }
-        if world.changed.replace(false) || turned {
+        if world.changed.replace(false) || turned || settling {
+            settling = false;
             let sinks = world.sinks.borrow();
             // Two channels only: a filter would fold surround sound down.
-            filters.retain(|n, _| sinks.iter().any(|s| s.node == *n && s.channels <= 2));
+            let default = world.default.borrow();
+            filters.retain(|n, f| sinks.iter().any(|s| s.node == *n && s.channels <= 2) && (f.fixed || default.as_ref() == Some(n)));
             for s in sinks.iter() {
                 let known = settings.speakers.entry(s.key()).or_insert_with(|| Speaker { name: s.title(), ..Default::default() });
                 known.name = s.title();
                 // Speakers that never had an equaliser are left alone. One
                 // that is switched off stays in place, so comparing is instant.
                 if known.on && s.channels <= 2 && !filters.contains_key(&s.node) {
-                    match Filter::new(&core, &s.node, &s.name, &Plan::new(known, s.volume)) {
+                    if s.since.elapsed() < Duration::from_millis(600) {
+                        settling = true;
+                        continue;
+                    }
+                    let fixed = !world.branched(&s.node);
+                    if !fixed && default.as_ref() != Some(&s.node) {
+                        continue;
+                    }
+                    match Filter::new(&core, &s.node, &s.name, fixed, &Plan::new(known, s.volume)) {
                         Ok(f) => {
                             filters.insert(s.node.clone(), f);
                         }
@@ -557,13 +627,13 @@ fn connected(
                     }
                 }
             }
-            let default = world.default.borrow();
             let list = sinks.iter().map(|s| Info {
                 node: s.key(),
                 output: s.node.clone(),
                 name: s.title(),
                 current: default.as_ref() == Some(&s.node),
                 running: filters.contains_key(&s.node),
+                shared: world.branched(&s.node),
                 volume: s.volume,
                 channels: s.channels,
             });
@@ -615,6 +685,7 @@ mod tests {
             device: 7,
             part,
             headphones: false,
+            since: Instant::now(),
         };
         world.sinks.borrow_mut().extend([sink(1, 3), sink(2, 4)]);
         world.ports.borrow_mut().insert((7, 3), "analog-output-headphones".into());

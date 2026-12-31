@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-31)
+
+Speaker EQ:
+
+- **Combined outputs stay whole.** With an output that plays on several speakers at once (PipeWire's combine-stream), a speaker could play everything twice, and dropped out of the combined output when the equaliser stopped, until PipeWire was restarted. All versions before this one are affected.
+- An interrupted measurement no longer leaves the equaliser switched off.
+
 ## 0.5.0 (2026-12-31)
 
 Speaker EQ:

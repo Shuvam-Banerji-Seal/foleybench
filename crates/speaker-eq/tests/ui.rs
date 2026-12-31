@@ -35,6 +35,7 @@ fn open(size: [f32; 2]) -> Harness<'static, App> {
         name: name.into(),
         current,
         running: true,
+        shared: false,
         volume: -12.0,
         channels: 2,
     };
@@ -174,6 +175,7 @@ fn it_fits_a_small_window() {
             name: format!("Radeon High Definition Audio Controller Pro {i}"),
             current: false,
             running: false,
+            shared: false,
             volume: 0.0,
             channels: 2,
         });
@@ -242,7 +244,8 @@ fn a_failed_measurement_puts_everything_back() {
     h.get_by_label("Start").click();
     h.run_steps(1);
     h.run_steps(1);
-    assert!(!h.state().speaker().on, "it has to be heard without the equaliser");
+    let s = h.state().speaker();
+    assert!(s.skip && s.on, "it has to be heard without the equaliser, for this moment only");
     for _ in 0..200 {
         std::thread::sleep(std::time::Duration::from_millis(20));
         h.run_steps(1);
@@ -254,4 +257,19 @@ fn a_failed_measurement_puts_everything_back() {
     assert_eq!(h.state().speaker(), before);
     click(&mut h, "Close");
     assert!(h.query_by_label("Try again").is_none());
+}
+
+#[test]
+fn a_shared_speaker_says_when_it_works() {
+    let mut h = open([940.0, 700.0]);
+    let mut list = h.state().speakers.clone();
+    list.iter_mut().for_each(|s| s.shared = true);
+    h.state_mut().hear(News::Speakers(list));
+    h.run_steps(3);
+    // The one in use has its equaliser as always.
+    assert!(h.query_by_label_contains("part of a combined output").is_none());
+    click(&mut h, "Built-in Audio Analog Stereo");
+    click(&mut h, "Bass up");
+    assert!(h.query_by_label_contains("part of a combined output").is_some());
+    save(&mut h, "shared");
 }
