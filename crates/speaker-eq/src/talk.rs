@@ -27,7 +27,11 @@ pub enum Ask {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Info {
+    /// What its settings are kept under.
     pub node: String,
+    /// The output of the system it belongs to. Headphones in the socket of a
+    /// laptop share one with its speakers.
+    pub output: String,
     pub name: String,
     /// The one the system plays on.
     pub current: bool,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (2026-12-31)
+
+- Speaker EQ: headphones in the socket of a laptop have their own settings now. Before, they got those of its speakers.
+
 ## 0.4.1 (2026-12-31)
 
 - Speaker EQ: commands no longer wait forever when the system names no speaker in use.

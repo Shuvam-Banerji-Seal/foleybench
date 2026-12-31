@@ -29,8 +29,15 @@ fn open(size: [f32; 2]) -> Harness<'static, App> {
         Speaker { name: "EnBar Pro".into(), on: true, bands: sliders(READY[1].2), preset: Some(READY[1].0.into()), ..Default::default() };
     s.speakers.insert(BAR.into(), bar);
     a.hear(News::Settings(s));
-    let info =
-        |node: &str, name: &str, current| Info { node: node.into(), name: name.into(), current, running: true, volume: -12.0, channels: 2 };
+    let info = |node: &str, name: &str, current| Info {
+        node: node.into(),
+        output: node.into(),
+        name: name.into(),
+        current,
+        running: true,
+        volume: -12.0,
+        channels: 2,
+    };
     a.hear(News::Speakers(vec![info(LAPTOP, "Built-in Audio Analog Stereo", false), info(BAR, "EnBar Pro", true)]));
     let bars = (0..BARS).map(|i| (-22.0 - i as f32 * 0.35 - (i as f32 * 0.7).sin() * 7.0 - (i as f32 * 0.23).cos() * 6.0) as i16).collect();
     a.hear(News::Levels { node: BAR.into(), input: [0.4, 0.33], output: [0.31, 0.27], cut: 0.0, bars });
@@ -163,6 +170,7 @@ fn it_fits_a_small_window() {
     for i in 1..4 {
         list.push(Info {
             node: format!("hdmi{i}"),
+            output: format!("hdmi{i}"),
             name: format!("Radeon High Definition Audio Controller Pro {i}"),
             current: false,
             running: false,

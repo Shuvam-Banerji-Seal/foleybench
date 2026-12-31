@@ -14,7 +14,9 @@ use crate::{
 };
 use foley_dsp::analysis::Spectrum;
 use pipewire::{
-    self as pw, keys,
+    self as pw,
+    device::{Device, DeviceListener},
+    keys,
     loop_::Timeout,
     metadata::{Metadata, MetadataListener},
     node::{Node, NodeListener},
@@ -223,6 +225,21 @@ struct Sink {
     /// In decibels.
     volume: f32,
     channels: u32,
+    /// The device it belongs to, and which part of it.
+    device: u32,
+    part: i32,
+    /// Something is in its headphone socket.
+    headphones: bool,
+}
+
+impl Sink {
+    /// What its settings are kept under.
+    fn key(&self) -> String {
+        if self.headphones { format!("{}#headphones", self.node) } else { self.node.clone() }
+    }
+    fn title(&self) -> String {
+        if self.headphones { "Headphones".into() } else { self.name.clone() }
+    }
 }
 
 #[derive(Default)]
@@ -230,8 +247,12 @@ struct World {
     sinks: RefCell<Vec<Sink>>,
     default: RefCell<Option<String>>,
     changed: Cell<bool>,
-    /// The volume of a speaker moved.
+    /// The volume of a speaker moved, or headphones were plugged in or out.
     turned: Cell<bool>,
+    /// Which socket is in use, by device and part.
+    ports: RefCell<BTreeMap<(u32, i32), String>>,
+    /// Devices that changed. They do not say what, so they have to be asked.
+    ask: RefCell<Vec<u32>>,
 }
 
 impl World {
@@ -242,6 +263,41 @@ impl World {
             self.turned.set(true);
         }
     }
+    /// Notices what is plugged in.
+    fn plug(&self) {
+        let ports = self.ports.borrow();
+        for s in self.sinks.borrow_mut().iter_mut() {
+            let now = ports.get(&(s.device, s.part)).is_some_and(|p| is_headphones(&s.node, p));
+            if std::mem::replace(&mut s.headphones, now) != now {
+                self.turned.set(true);
+                self.changed.set(true);
+            }
+        }
+    }
+}
+
+/// Headphones on Bluetooth are a device of their own already.
+fn is_headphones(node: &str, port: &str) -> bool {
+    // Newer cards write "[Out] Headphones".
+    let port = port.to_lowercase();
+    !node.starts_with("bluez") && (port.contains("headphone") || port.contains("headset"))
+}
+
+/// The socket in use for playing: which part of the device, and its name.
+fn port(pod: &Pod) -> Option<(i32, String)> {
+    use spa::pod::Value;
+    let (_, v) = spa::pod::deserialize::PodDeserializer::deserialize_any_from(pod.as_bytes()).ok()?;
+    let Value::Object(o) = v else { return None };
+    let (mut part, mut name, mut out) = (None, None, false);
+    for p in o.properties {
+        match (p.key, p.value) {
+            (spa::sys::SPA_PARAM_ROUTE_direction, Value::Id(d)) => out = d.0 == spa::sys::SPA_DIRECTION_OUTPUT,
+            (spa::sys::SPA_PARAM_ROUTE_device, Value::Int(d)) => part = Some(d),
+            (spa::sys::SPA_PARAM_ROUTE_name, Value::String(n)) => name = Some(n),
+            _ => {}
+        }
+    }
+    out.then_some((part?, name?))
 }
 
 /// The volume in a node's properties, in decibels.
@@ -319,10 +375,12 @@ fn connected(
     let registry = core.get_registry_rc()?;
     let meta: Rc<RefCell<Option<(Metadata, MetadataListener)>>> = Rc::default();
     let nodes: Rc<RefCell<BTreeMap<u32, (Node, NodeListener)>>> = Rc::default();
+    let devices: Rc<RefCell<BTreeMap<u32, (Device, DeviceListener)>>> = Rc::default();
     let _registry = registry
         .add_listener_local()
         .global({
             let (world, meta, nodes, registry) = (world.clone(), meta.clone(), nodes.clone(), registry.downgrade());
+            let devices = devices.clone();
             move |g| {
                 let Some(p) = g.props else { return };
                 if g.type_ == pw::types::ObjectType::Metadata && p.get("metadata.name") == Some("default") {
@@ -341,13 +399,38 @@ fn connected(
                         .register();
                     *meta.borrow_mut() = Some((m, l));
                 }
+                if g.type_ == pw::types::ObjectType::Device && p.get("media.class") == Some("Audio/Device") {
+                    let Some(d) = registry.upgrade().and_then(|r| r.bind::<Device, _>(g).ok()) else { return };
+                    let (id, w, a) = (g.id, world.clone(), world.clone());
+                    let l = d
+                        .add_listener_local()
+                        .info(move |_| a.ask.borrow_mut().push(id))
+                        .param(move |_, _, _, _, pod| {
+                            if let Some((part, name)) = pod.and_then(port) {
+                                w.ports.borrow_mut().insert((id, part), name);
+                                w.plug();
+                            }
+                        })
+                        .register();
+                    devices.borrow_mut().insert(id, (d, l));
+                    return;
+                }
                 // Real speakers belong to a device. Virtual ones do not.
                 let Some(node) = p.get("node.name").filter(|_| p.get("media.class") == Some("Audio/Sink") && p.get("device.id").is_some())
                 else {
                     return;
                 };
                 let name = p.get("node.description").or(p.get("node.nick")).unwrap_or(node);
-                world.sinks.borrow_mut().push(Sink { id: g.id, node: node.into(), name: name.into(), volume: 0.0, channels: 2 });
+                world.sinks.borrow_mut().push(Sink {
+                    id: g.id,
+                    node: node.into(),
+                    name: name.into(),
+                    volume: 0.0,
+                    channels: 2,
+                    device: p.get("device.id").and_then(|d| d.parse().ok()).unwrap_or(0),
+                    part: -1,
+                    headphones: false,
+                });
                 world.changed.set(true);
                 // Volume and channels are not in the list, so ask the node.
                 let Some(n) = registry.upgrade().and_then(|r| r.bind::<Node, _>(g).ok()) else { return };
@@ -355,6 +438,11 @@ fn connected(
                 let l = n
                     .add_listener_local()
                     .info(move |i| {
+                        let part = i.props().and_then(|p| p.get("card.profile.device")).and_then(|p| p.parse().ok());
+                        if let Some(part) = part {
+                            w.sink(id, |s| std::mem::replace(&mut s.part, part) != part);
+                            w.plug();
+                        }
                         let c = i.n_input_ports();
                         w.sink(id, |s| c > 0 && std::mem::replace(&mut s.channels, c) != c);
                     })
@@ -369,9 +457,12 @@ fn connected(
             }
         })
         .global_remove({
-            let (world, nodes) = (world.clone(), nodes.clone());
+            let (world, nodes, devices) = (world.clone(), nodes.clone(), devices.clone());
             move |id| {
                 nodes.borrow_mut().remove(&id);
+                if devices.borrow_mut().remove(&id).is_some() {
+                    world.ports.borrow_mut().retain(|k, _| k.0 != id);
+                }
                 let mut s = world.sinks.borrow_mut();
                 let n = s.len();
                 s.retain(|s| s.id != id);
@@ -391,6 +482,11 @@ fn connected(
         if lost.get() {
             return Ok(false);
         }
+        for id in world.ask.take() {
+            if let Some((d, _)) = devices.borrow().get(&id) {
+                d.enum_params(0, Some(spa::param::ParamType::Route), 0, u32::MAX);
+            }
+        }
         let asks: Vec<Ask> = inbox.borrow_mut().drain(..).collect();
         for a in asks {
             let from = match a {
@@ -401,12 +497,15 @@ fn connected(
                     continue;
                 }
                 Ask::Speaker(from, node, s) => {
-                    let volume = world.sinks.borrow().iter().find(|s| s.node == node).map_or(0.0, |s| s.volume);
-                    if let Some(f) = filters.get_mut(&node) {
+                    // Settings of what is not plugged in right now are only kept.
+                    let place = world.sinks.borrow().iter().find(|s| s.key() == node).map(|s| (s.node.clone(), s.volume));
+                    if let Some((output, volume)) = place
+                        && let Some(f) = filters.get_mut(&output)
+                    {
                         // A full queue means the sound is paused. The last
                         // settings are sent again below.
                         if f.plans.push(Plan::new(&s, volume)).is_err() {
-                            filters.remove(&node);
+                            filters.remove(&output);
                         }
                     }
                     settings.speakers.insert(node, s);
@@ -431,13 +530,12 @@ fn connected(
         let turned = world.turned.replace(false);
         if turned {
             for s in world.sinks.borrow().iter() {
-                let (Some(f), Some(k)) = (filters.get_mut(&s.node), settings.speakers.get(&s.node)) else { continue };
-                if k.loudness > 0.0 {
-                    // If it does not fit, sound is paused, and a new one is made.
-                    if f.plans.push(Plan::new(k, s.volume)).is_err() {
-                        filters.remove(&s.node);
-                        world.changed.set(true);
-                    }
+                let Some(f) = filters.get_mut(&s.node) else { continue };
+                let k = settings.speakers.get(&s.key()).cloned().unwrap_or_default();
+                // If it does not fit, sound is paused, and a new one is made.
+                if f.plans.push(Plan::new(&k, s.volume)).is_err() {
+                    filters.remove(&s.node);
+                    world.changed.set(true);
                 }
             }
         }
@@ -446,9 +544,8 @@ fn connected(
             // Two channels only: a filter would fold surround sound down.
             filters.retain(|n, _| sinks.iter().any(|s| s.node == *n && s.channels <= 2));
             for s in sinks.iter() {
-                let known =
-                    settings.speakers.entry(s.node.clone()).or_insert_with(|| Speaker { name: s.name.clone(), ..Default::default() });
-                known.name.clone_from(&s.name);
+                let known = settings.speakers.entry(s.key()).or_insert_with(|| Speaker { name: s.title(), ..Default::default() });
+                known.name = s.title();
                 // Speakers that never had an equaliser are left alone. One
                 // that is switched off stays in place, so comparing is instant.
                 if known.on && s.channels <= 2 && !filters.contains_key(&s.node) {
@@ -462,8 +559,9 @@ fn connected(
             }
             let default = world.default.borrow();
             let list = sinks.iter().map(|s| Info {
-                node: s.node.clone(),
-                name: s.name.clone(),
+                node: s.key(),
+                output: s.node.clone(),
+                name: s.title(),
                 current: default.as_ref() == Some(&s.node),
                 running: filters.contains_key(&s.node),
                 volume: s.volume,
@@ -474,7 +572,8 @@ fn connected(
         if busy {
             let fall = looked.elapsed().as_secs_f32() * 60.0;
             looked = Instant::now();
-            for (node, f) in &mut filters {
+            for (output, f) in &mut filters {
+                let node = world.sinks.borrow().iter().find(|s| s.node == *output).map_or(output.clone(), |s| s.key());
                 let n = f.tap.slots();
                 if let Ok(c) = f.tap.read_chunk(n) {
                     c.into_iter().for_each(|x| f.spectrum.push(x));
@@ -484,7 +583,7 @@ fn connected(
                 }
                 f.spectrum.update(fall);
                 server.send(&News::Levels {
-                    node: node.clone(),
+                    node,
                     input: [0, 1].map(|i| take(&f.meters.input[i])),
                     output: [0, 1].map(|i| take(&f.meters.output[i])),
                     cut: take(&f.meters.cut),
@@ -492,5 +591,42 @@ fn connected(
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_headphone_socket_has_settings_of_its_own() {
+        let card = "alsa_output.pci-0000_c5_00.6.analog-stereo";
+        assert!(is_headphones(card, "analog-output-headphones") && is_headphones(card, "[Out] Headphones"));
+        assert!(!is_headphones(card, "analog-output-speaker") && !is_headphones(card, "analog-output"));
+        // These are a device of their own, whatever they call themselves.
+        assert!(!is_headphones("bluez_output.00_11.1", "headset-output"));
+        let world = World::default();
+        let sink = |id, part| Sink {
+            id,
+            node: format!("card{id}"),
+            name: "Laptop".into(),
+            volume: 0.0,
+            channels: 2,
+            device: 7,
+            part,
+            headphones: false,
+        };
+        world.sinks.borrow_mut().extend([sink(1, 3), sink(2, 4)]);
+        world.ports.borrow_mut().insert((7, 3), "analog-output-headphones".into());
+        world.plug();
+        let keys: Vec<String> = world.sinks.borrow().iter().map(|s| s.key()).collect();
+        assert_eq!(keys, ["card1#headphones", "card2"]);
+        assert_eq!(world.sinks.borrow()[0].title(), "Headphones");
+        assert!(world.changed.replace(false) && world.turned.replace(false));
+        world.plug();
+        assert!(!world.changed.get(), "nothing new, nothing to do");
+        world.ports.borrow_mut().insert((7, 3), "analog-output-speaker".into());
+        world.plug();
+        assert!(world.changed.get() && world.sinks.borrow()[0].key() == "card1");
     }
 }

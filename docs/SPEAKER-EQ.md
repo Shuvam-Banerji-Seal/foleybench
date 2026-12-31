@@ -8,6 +8,7 @@ An equaliser for everything your computer plays. Every speaker and pair of headp
 
 Start **Speaker EQ** from the menu of your desktop, or run `speaker-eq`. The speaker your computer plays on comes first. Click another one to prepare it for later.
 
+- **Headphones** in the socket of a laptop appear by themselves when you plug them in, with settings of their own.
 - **Pick a preset** on the left, or move the sliders. It switches on by itself.
 - **Drag the points** on the curve to shape the sound freely. Double-click adds a point, or flattens one. Scrolling makes it wider or narrower. Shift keeps its pitch.
 - **Hold to hear without** shows what the equaliser does.

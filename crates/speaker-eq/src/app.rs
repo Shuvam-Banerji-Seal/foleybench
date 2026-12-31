@@ -47,6 +47,7 @@ enum Event {
 /// Listening to a speaker with a microphone.
 struct Listening {
     node: String,
+    output: String,
     name: String,
     /// Which microphone, or the one the system uses.
     mic: Option<String>,
@@ -947,8 +948,16 @@ impl App {
     fn start_listening(&mut self) {
         let Some(i) = self.info().cloned() else { return };
         let mics = foley_engine::input::inputs().into_iter().map(|m| (m.id, m.name)).collect();
-        self.listening =
-            Some(Listening { node: i.node, name: i.name, mic: None, mics, calibration: None, stage: Stage::Ready, resume: None });
+        self.listening = Some(Listening {
+            node: i.node,
+            output: i.output,
+            name: i.name,
+            mic: None,
+            mics,
+            calibration: None,
+            stage: Stage::Ready,
+            resume: None,
+        });
     }
 
     /// Shows a finished measurement. For tests, and for the real thing.
@@ -1101,11 +1110,11 @@ impl App {
                 l.resume = Some(s);
             }
             let ((tx, news), stop) = (channel(), Arc::new(AtomicBool::new(false)));
-            let (node, mic, halt) = (l.node.clone(), l.mic.clone(), stop.clone());
+            let (output, mic, halt) = (l.output.clone(), l.mic.clone(), stop.clone());
             std::thread::spawn(move || {
                 // Long enough for the change to be heard.
                 std::thread::sleep(Duration::from_millis(250));
-                let r = listen(&node, mic.as_deref(), 1.0, |s, d| tx.send(Told::Step(s, d)).is_ok() && !halt.load(Relaxed));
+                let r = listen(&output, mic.as_deref(), 1.0, |s, d| tx.send(Told::Step(s, d)).is_ok() && !halt.load(Relaxed));
                 let _ = tx.send(Told::End(Box::new(r)));
             });
             l.stage = Stage::Running { news, stop, step: Step::Tone(0), done: 0.0 };
@@ -1283,7 +1292,11 @@ fn tab(ui: &mut Ui, t: &Theme, name: &str, on: bool, current: bool, eq: bool) ->
     if q.has_focus() {
         p.rect_stroke(r, 8, Stroke::new(1.0, t.accent), StrokeKind::Inside);
     }
-    let icon = if current { ph::SPEAKER_HIGH } else { ph::SPEAKER_NONE };
+    let icon = match (name.contains("Headphone"), current) {
+        (true, _) => ph::HEADPHONES,
+        (_, true) => ph::SPEAKER_HIGH,
+        _ => ph::SPEAKER_NONE,
+    };
     p.text(r.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, icon, theme::body(16.0), if eq { t.accent } else { t.dim });
     p.galley(pos2(r.left() + 32.0, r.center().y - text.size().y * 0.5), text, Color32::WHITE);
     q

@@ -122,7 +122,7 @@ fn measure(args: &[&str]) -> Result<(), String> {
     }
     println!("{} plays a rising tone three times. Put the microphone where you listen, and stay quiet.", now.name);
     let mut last = None;
-    let heard = measure::listen(&now.node, None, level, |step, _| {
+    let heard = measure::listen(&now.output, None, level, |step, _| {
         if last.replace(step) != Some(step) {
             match step {
                 measure::Step::Tone(i) => println!("  Tone {} of {}", i + 1, measure::PLACES),

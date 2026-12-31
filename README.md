@@ -99,7 +99,7 @@ This is version 0.4. It is tested on every change: editing with random sequences
 
 - The exports for After Effects, Blender, REAPER, Shotcut and Kdenlive have not been opened in those programs. The After Effects script ran in a stand-in, FCPXML passes Apple's definition, and OpenTimelineIO was read with the official library. [Reports are welcome](https://github.com/Shuvam-Banerji-Seal/foleybench/issues).
 - It was developed on Arch Linux with Hyprland. Other desktops should work, but have not been tested.
-- Speaker EQ was compared with its own curve on the running system, and tried with laptop speakers and a Bluetooth soundbar. Its measuring was tried with the soundbar and a built-in microphone. Headphones, USB devices and measuring microphones have not been tried. Surround outputs are left alone.
+- Speaker EQ was compared with its own curve on the running system, and tried with laptop speakers and a Bluetooth soundbar. Its measuring was tried with the soundbar and a built-in microphone. Switching to the headphone socket was tried without headphones in it, and files of AutoEq for three models were read and compared. Real headphones, USB devices and measuring microphones have not been tried. Surround outputs are left alone.
 - CLAP effects work, but their own windows are not shown; you get a control for every setting. The LSP and Dragonfly plugins load, and a mix through the LSP equaliser was compared sample by sample. Others have not been tried. What a plugin keeps outside its settings, such as a loaded file, is not saved. LV2 and VST3 are not there.
 
 See the [plan](docs/PLAN.md) and the [feature list](docs/FEATURES.md).
