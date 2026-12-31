@@ -1,6 +1,7 @@
 //! The window.
 
 use crate::{
+    measure::{Heard, PLACES, POINTS, Step, calibration, listen, pitch},
     model::{Band, MOST, READY, Settings, Shape, Speaker, curve, parse_apo, sliders},
     service::BARS,
     start,
@@ -13,7 +14,11 @@ use egui_phosphor::regular as ph;
 use foleybench::theme::{self, DARK, LIGHT, Theme, medium, mix, semibold};
 use std::{
     collections::HashMap,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{Receiver, Sender, channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -36,6 +41,32 @@ enum Event {
     Gone,
     /// A file was chosen: its name and what is inside.
     File(String, Result<String, String>),
+    Calibration(String, Result<String, String>),
+}
+
+/// Listening to a speaker with a microphone.
+struct Listening {
+    node: String,
+    name: String,
+    /// Which microphone, or the one the system uses.
+    mic: Option<String>,
+    mics: Vec<(String, String)>,
+    calibration: Option<(String, Vec<(f32, f32)>)>,
+    stage: Stage,
+    /// Settings to go back to, because the equaliser is off while listening.
+    resume: Option<Speaker>,
+}
+
+enum Stage {
+    Ready,
+    Running { news: Receiver<Told>, stop: Arc<AtomicBool>, step: Step, done: f32 },
+    Done(Heard, Vec<Band>),
+    Failed(String),
+}
+
+enum Told {
+    Step(Step, f32),
+    End(Box<Result<Heard, String>>),
 }
 
 /// Which value of a band a drag began with.
@@ -67,6 +98,7 @@ pub struct App {
     name: String,
     note: Option<(String, Instant)>,
     starts: bool,
+    listening: Option<Listening>,
     theme: Option<Theme>,
 }
 
@@ -95,6 +127,7 @@ impl App {
             name: String::new(),
             note,
             starts: !alone && start::enabled(),
+            listening: None,
             theme: None,
         }
     }
@@ -163,6 +196,18 @@ impl App {
     }
     pub fn speaker(&self) -> Speaker {
         self.node().and_then(|n| self.settings.speakers.get(&n).cloned()).unwrap_or_default()
+    }
+
+    fn info(&self) -> Option<&Info> {
+        let n = self.node();
+        self.speakers.iter().find(|s| Some(&s.node) == n.as_ref())
+    }
+    /// Volume of the speaker on show, in decibels.
+    fn volume(&self) -> f32 {
+        self.info().map_or(0.0, |s| s.volume)
+    }
+    fn channels(&self) -> Option<u32> {
+        self.info().map(|s| s.channels)
     }
 
     fn tell(&mut self, a: &Ask) {
@@ -269,6 +314,15 @@ impl App {
                     self.try_at = Some(Instant::now() + Duration::from_millis(400));
                 }
                 Event::File(name, Ok(text)) => self.import(&name, &text),
+                Event::Calibration(name, text) => match text.as_deref().map(calibration) {
+                    Ok(Some(c)) => {
+                        if let Some(l) = &mut self.listening {
+                            l.calibration = Some((name, c));
+                        }
+                    }
+                    Ok(None) => self.say(format!("{name} has no lines with a pitch and a level.")),
+                    Err(e) => self.say(format!("{name} could not be opened: {e}")),
+                },
                 Event::File(name, Err(e)) => self.say(format!("{name} could not be opened: {e}")),
             }
         }
@@ -291,6 +345,17 @@ impl App {
                 self.nothing(ui, &t);
                 return;
             }
+            if let Some(n) = self.channels().filter(|n| *n > 2) {
+                ui.add_space(ui.available_height() * 0.35);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(format!("This output has {n} channels")).font(semibold(17.0)));
+                    ui.label(
+                        RichText::new("The equaliser works with two. It stays away from this one, so surround sound is not folded down.")
+                            .color(t.dim),
+                    );
+                });
+                return;
+            }
             let size = ui.available_size();
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
@@ -300,6 +365,7 @@ impl App {
                 ui.allocate_ui_with_layout(vec2(46.0, size.y), Layout::top_down(Align::Min), |ui| self.meters(ui, &t));
             });
         });
+        self.listen(&ctx, &t);
         // The frame in which the button goes up can still move something.
         if !ctx.input(|i| i.pointer.any_down()) {
             self.grab = Grab::None;
@@ -363,7 +429,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(RichText::new(ph::GEAR_SIX).size(16.0), |ui| self.menu(ui)).response.accessible_name("Settings");
-                if shown.is_none() {
+                if shown.is_none() || self.channels() > Some(2) {
                     return;
                 }
                 let q = switch(ui, t, s.on && !self.without, "Equaliser");
@@ -448,7 +514,7 @@ impl App {
         let mut load: Option<(String, Vec<Band>)> = None;
         let mut forget = None;
         let mine = self.settings.presets.clone();
-        egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(ui.available_height() - 74.0).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for (name, bands) in &mine {
                 let q = row(ui, t, name, now.as_ref() == Some(name));
@@ -501,12 +567,17 @@ impl App {
                 self.say(format!("Saved as {name}."));
             }
         });
+        ui.add_space(2.0);
+        let q = ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Measure this speaker…"));
+        if q.on_hover_text("Plays a tone, hears with a microphone how the speaker sounds where you sit, and suggests a curve").clicked() {
+            self.start_listening();
+        }
     }
 
     fn middle(&mut self, ui: &mut Ui, t: &Theme) {
         let h = ui.available_height();
-        let faders = (h * 0.26).clamp(136.0, 260.0);
-        self.graph(ui, t, (h - faders - 132.0).max(150.0));
+        let faders = (h * 0.26).clamp(128.0, 260.0);
+        self.graph(ui, t, (h - faders - 188.0).max(140.0));
         ui.add_space(8.0);
         self.faders(ui, t, faders);
         ui.add_space(6.0);
@@ -561,6 +632,12 @@ impl App {
             p.add(m);
         }
         p.add(egui::Shape::line(line, Stroke::new(2.0, color)));
+        if on && s.loudness > 0.0 {
+            // With what low volume adds, as it is right now.
+            let all: Vec<Band> = s.bands.iter().copied().chain(s.quiet(self.volume())).collect();
+            let line = (0..=n).map(|i| r.left() + i as f32 * 2.0).map(|px| pos2(px, y(curve(&all, hz(px)).clamp(-30.0, 30.0)))).collect();
+            p.add(egui::Shape::line(line, Stroke::new(1.0, mix(t.accent, t.text, 0.5))));
+        }
 
         let spot = |b: &Band| pos2(x(b.hz), y(if b.shape.has_gain() { b.db } else { 0.0 }));
         let near = |at: Pos2| {
@@ -768,40 +845,283 @@ impl App {
         let was = self.speaker();
         let mut s = was.clone();
         let held = ui.input(|i| i.pointer.any_down());
+        let volume = self.volume();
+        let share = |v: f64| if v < 0.005 { "off".to_string() } else { format!("{:.0} %", v * 100.0) };
+        let half = (ui.available_width() - 14.0) * 0.5;
+        // Name, value, range, resting place, and how it is written.
+        type Row<'a> = (&'a str, &'a mut f32, std::ops::RangeInclusive<f32>, f32, &'a dyn Fn(f64) -> String, String);
+        let rows: [[Row; 2]; 3] = [
+            [
+                ("Level", &mut s.level, -18.0..=12.0, 0.0, &|v| format!("{v:+.1} dB"), "Louder or quieter as a whole".into()),
+                (
+                    "Balance",
+                    &mut s.balance,
+                    -1.0..=1.0,
+                    0.0,
+                    &|v| match (v * 100.0).round() as i32 {
+                        0 => "middle".into(),
+                        v if v < 0 => format!("{} left", -v),
+                        v => format!("{v} right"),
+                    },
+                    "More of the left or the right side".into(),
+                ),
+            ],
+            [
+                (
+                    "Fuller when quiet",
+                    &mut s.loudness,
+                    0.0..=1.0,
+                    0.0,
+                    &share,
+                    format!(
+                        "Ears hear less bass at low volume. This gives it back, following the volume of this speaker, which is {} right now. The thin line shows it. Everything else gets quieter to make room, so turn the volume up a bit.",
+                        if volume < -0.5 { format!("{volume:.0} dB") } else { "at full".into() }
+                    ),
+                ),
+                (
+                    "Bass for small speakers",
+                    &mut s.deep,
+                    0.0..=1.0,
+                    0.0,
+                    &share,
+                    "Adds overtones of deep notes. You hear the note although the speaker cannot play it.".into(),
+                ),
+            ],
+            [
+                (
+                    "Width",
+                    &mut s.width,
+                    0.0..=2.0,
+                    1.0,
+                    &|v| format!("{:.0} %", v * 100.0),
+                    "How far apart left and right are. Voices in the middle stay as they are".into(),
+                ),
+                (
+                    "Headphone blend",
+                    &mut s.blend,
+                    0.0..=1.0,
+                    0.0,
+                    &share,
+                    "Lets each ear hear some of the other side, as it does with speakers. Less tiring with headphones".into(),
+                ),
+            ],
+        ];
+        for row in rows {
+            ui.horizontal(|ui| {
+                for (name, v, range, rest, show, about) in row {
+                    ui.allocate_ui_with_layout(vec2(half, 22.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_width(half);
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let (r, q) = ui.allocate_exact_size(vec2(146.0, 20.0), Sense::hover());
+                        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, name, theme::body(12.5), t.dim);
+                        q.on_hover_text(&about);
+                        ui.spacing_mut().slider_width = (half - 146.0 - 82.0).clamp(30.0, 220.0);
+                        let q = ui.add(egui::Slider::new(v, range).custom_formatter(|v, _| show(v))).accessible_name(name);
+                        // Easy to find the resting place again.
+                        if q.double_clicked() || (*v - rest).abs() < 0.03 {
+                            *v = rest;
+                        }
+                        q.on_hover_text(about);
+                    });
+                }
+            });
+        }
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Level").color(t.dim));
-            ui.spacing_mut().slider_width = 110.0;
-            let q = ui.add(egui::Slider::new(&mut s.level, -18.0..=12.0).suffix(" dB").fixed_decimals(1)).accessible_name("Level");
-            if q.double_clicked() {
-                s.level = 0.0;
-            }
-            ui.add_space(8.0);
-            ui.label(RichText::new("Balance").color(t.dim));
-            ui.spacing_mut().slider_width = 80.0;
-            let q = ui
-                .add(egui::Slider::new(&mut s.balance, -1.0..=1.0).custom_formatter(|v, _| match (v * 100.0).round() as i32 {
-                    0 => "middle".into(),
-                    v if v < 0 => format!("{} left", -v),
-                    v => format!("{v} right"),
-                }))
-                .accessible_name("Balance");
-            if q.double_clicked() || s.balance.abs() < 0.04 {
-                s.balance = 0.0;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut s.night, "Night")
-                .on_hover_text("Evens out loud and quiet, so voices stay clear and effects do not wake anybody");
+            ui.checkbox(&mut s.night, "Night").on_hover_text("Evens out loud and quiet, so voices stay clear and effects do not wake anybody");
             ui.checkbox(&mut s.mono, "Mono").on_hover_text("Both speakers play the same. For one ear, or speakers far apart");
-            ui.checkbox(&mut s.room, "Make room for boosts")
-                .on_hover_text("Boosts can push loud music past what a speaker can take. This turns everything down by as much. Without it, a limiter catches the peaks.");
-            let room = s.headroom();
+            ui.checkbox(&mut s.room, "Make room for boosts").on_hover_text(
+                "Boosts can push loud music past what a speaker can take. This turns everything down by as much. Without it, a limiter catches the peaks.",
+            );
+            let room = s.headroom(volume);
             if room > 0.05 {
                 ui.label(RichText::new(format!("{room:.1} dB lower")).color(t.dim).size(11.5));
             }
         });
         if s != was {
             self.edit(held, |to| *to = Speaker { on: true, ..s });
+        }
+    }
+
+    // ---- Listening with a microphone --------------------------------------
+
+    fn start_listening(&mut self) {
+        let Some(i) = self.info().cloned() else { return };
+        let mics = foley_engine::input::inputs().into_iter().map(|m| (m.id, m.name)).collect();
+        self.listening =
+            Some(Listening { node: i.node, name: i.name, mic: None, mics, calibration: None, stage: Stage::Ready, resume: None });
+    }
+
+    /// Shows a finished measurement. For tests, and for the real thing.
+    pub fn show_heard(&mut self, heard: Heard) {
+        if self.listening.is_none() {
+            self.start_listening();
+        }
+        if let Some(l) = &mut self.listening {
+            let mut heard = heard;
+            if let Some((_, c)) = &l.calibration {
+                heard.correct(c);
+            }
+            let bands = heard.suggest();
+            l.stage = Stage::Done(heard, bands);
+        }
+    }
+
+    fn listen(&mut self, ctx: &egui::Context, t: &Theme) {
+        let Some(mut l) = self.listening.take() else { return };
+        // News of a running measurement.
+        let mut heard = None;
+        if let Stage::Running { news, step, done, .. } = &mut l.stage {
+            while let Ok(n) = news.try_recv() {
+                match n {
+                    Told::Step(s, d) => (*step, *done) = (s, d),
+                    Told::End(r) => heard = Some(*r),
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
+        if let Some(r) = heard {
+            if let Some(s) = l.resume.take() {
+                self.put(l.node.clone(), s);
+            }
+            match r {
+                Ok(h) => {
+                    self.listening = Some(l);
+                    self.show_heard(h);
+                    let Some(back) = self.listening.take() else { return };
+                    l = back;
+                }
+                Err(e) => l.stage = Stage::Failed(e),
+            }
+        }
+        let (mut close, mut begin, mut take) = (false, false, false);
+        let shown = egui::Modal::new(egui::Id::unique("listen")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(18)).show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.label(RichText::new(format!("How {} sounds", tidy_name(&l.name))).font(semibold(16.0)));
+            ui.add_space(6.0);
+            match &l.stage {
+                Stage::Ready => {
+                    ui.label("A tone rises through all pitches, three times. The microphone hears what arrives where you sit, and you get a curve that evens it out.");
+                    ui.add_space(4.0);
+                    for x in [
+                        "Put the microphone, or the laptop, where your head usually is.",
+                        "Set the volume as you usually have it.",
+                        "Keep the room quiet for half a minute.",
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(ph::CHECK).color(t.accent));
+                            ui.label(x);
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Microphone").color(t.dim));
+                        let name = l.mic.as_ref().and_then(|m| l.mics.iter().find(|x| x.0 == *m)).map_or("The one the system uses", |m| m.1.as_str());
+                        let list = egui::ComboBox::from_id_salt("mic").width(300.0).selected_text(name).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut l.mic, None, "The one the system uses");
+                            for (id, name) in &l.mics {
+                                ui.selectable_value(&mut l.mic, Some(id.clone()), name);
+                            }
+                        });
+                        list.response.accessible_name("Microphone");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Calibration").color(t.dim));
+                        let name = l.calibration.as_ref().map_or("None. Highs are corrected less, to be safe", |c| c.0.as_str());
+                        ui.label(name);
+                        if ui.button("Open…").on_hover_text("The text file that comes with a measuring microphone").clicked() {
+                            let (tx, ctx) = (self.news.0.clone(), ctx.clone());
+                            std::thread::spawn(move || {
+                                let Some(p) = rfd::FileDialog::new().set_title("Calibration of the microphone").pick_file() else { return };
+                                let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                                let _ = tx.send(Event::Calibration(name, std::fs::read_to_string(&p).map_err(|e| e.to_string())));
+                                ctx.request_repaint();
+                            });
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        begin = ui.add(egui::Button::new(RichText::new("Start").color(t.on_accent)).fill(t.accent)).clicked();
+                        close = ui.button("Cancel").clicked();
+                    });
+                }
+                Stage::Running { stop, step, done, .. } => {
+                    let text = match step {
+                        Step::Tone(i) => format!("Listening, {} of {PLACES}. Please be quiet.", i + 1),
+                        Step::Move(_) => "Now move the microphone a hand's width.".into(),
+                    };
+                    let strong = matches!(step, Step::Move(_));
+                    ui.label(RichText::new(text).font(medium(14.0)).color(if strong { t.accent } else { t.text }));
+                    ui.add_space(4.0);
+                    ui.add(egui::ProgressBar::new(*done).desired_height(8.0).fill(t.accent));
+                    ui.add_space(8.0);
+                    if ui.button("Stop").clicked() {
+                        stop.store(true, Relaxed);
+                    }
+                }
+                Stage::Done(h, bands) => {
+                    picture(ui, t, h, bands);
+                    let (low, high) = h.range();
+                    let (now, then) = (h.uneven(&[]), h.uneven(bands));
+                    ui.add_space(4.0);
+                    ui.label(format!("It plays from about {} to {} Hz here.", short(low), short(high)));
+                    if bands.is_empty() {
+                        ui.label("It sounds even already. There is nothing to correct.");
+                    } else {
+                        ui.label(format!("It is uneven by {now:.1} dB. With the suggested curve, it should be about {then:.1} dB."));
+                    }
+                    ui.label(
+                        RichText::new("A starting point for your ears, not the last word. Built-in microphones are not exact.").color(t.dim).size(11.5),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if !bands.is_empty() {
+                            take = ui.add(egui::Button::new(RichText::new("Use this curve").color(t.on_accent)).fill(t.accent)).clicked();
+                        }
+                        begin = ui.button("Measure again").clicked();
+                        close = ui.button("Close").clicked();
+                    });
+                }
+                Stage::Failed(e) => {
+                    ui.label(e);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        begin = ui.button("Try again").clicked();
+                        close = ui.button("Close").clicked();
+                    });
+                }
+            }
+        });
+        let running = matches!(l.stage, Stage::Running { .. });
+        close |= shown.should_close() && !running;
+        if begin {
+            // The speaker has to be heard as it is.
+            let s = self.settings.speakers.get(&l.node).cloned().unwrap_or_default();
+            if s.on {
+                self.put(l.node.clone(), Speaker { on: false, ..s.clone() });
+                l.resume = Some(s);
+            }
+            let ((tx, news), stop) = (channel(), Arc::new(AtomicBool::new(false)));
+            let (node, mic, halt) = (l.node.clone(), l.mic.clone(), stop.clone());
+            std::thread::spawn(move || {
+                // Long enough for the change to be heard.
+                std::thread::sleep(Duration::from_millis(250));
+                let r = listen(&node, mic.as_deref(), 1.0, |s, d| tx.send(Told::Step(s, d)).is_ok() && !halt.load(Relaxed));
+                let _ = tx.send(Told::End(Box::new(r)));
+            });
+            l.stage = Stage::Running { news, stop, step: Step::Tone(0), done: 0.0 };
+        }
+        if take && let Stage::Done(_, bands) = &l.stage {
+            let name = format!("{} (measured)", tidy_name(&l.name));
+            let b = bands.clone();
+            self.presets(|s| {
+                s.presets.insert(name.clone(), b);
+            });
+            self.chosen = Some(l.node.clone());
+            self.load(&name, bands.clone());
+            close = true;
+        }
+        if !close {
+            self.listening = Some(l);
         }
     }
 
@@ -861,7 +1181,12 @@ impl eframe::App for App {
         self.draw(ui);
     }
     fn on_exit(&mut self) {
-        // Closing the window while listening without must not leave it off.
+        // Closing the window in the middle must not leave it off.
+        if let Some(l) = &mut self.listening
+            && let (node, Some(s)) = (l.node.clone(), l.resume.take())
+        {
+            self.put(node, s);
+        }
         if self.without
             && let Some(node) = self.node()
         {
@@ -901,6 +1226,41 @@ fn row(ui: &mut Ui, t: &Theme, name: &str, on: bool) -> Response {
         if on { t.on_accent } else { t.text },
     );
     q
+}
+
+/// What was heard, and what the suggested curve makes of it.
+fn picture(ui: &mut Ui, t: &Theme, h: &Heard, bands: &[Band]) {
+    let (outer, q) = ui.allocate_exact_size(vec2(ui.available_width(), 190.0), Sense::hover());
+    q.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, "What was heard"));
+    let p = ui.painter().with_clip_rect(outer);
+    p.rect_filled(outer, 8, t.deep);
+    let r = Rect::from_min_max(outer.min + vec2(30.0, 24.0), outer.max - vec2(8.0, 18.0));
+    let x = |hz: f32| r.left() + (hz / 30.0).ln() / (20_000f32 / 30.0).ln() * r.width();
+    let y = |db: f32| r.center().y - (db / 16.0).clamp(-1.1, 1.1) * r.height() * 0.5;
+    for d in [-12.0, 0.0, 12.0] {
+        p.hline(r.x_range(), y(d), Stroke::new(1.0, t.line));
+        p.text(pos2(r.left() - 6.0, y(d)), Align2::RIGHT_CENTER, format!("{d:+.0}").replace("+0", "0"), theme::mono(10.0), t.dim);
+    }
+    for f in [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0] {
+        p.vline(x(f), r.y_range(), Stroke::new(1.0, t.line));
+        p.text(pos2(x(f), r.bottom() + 4.0), Align2::CENTER_TOP, short(f), theme::mono(10.0), t.dim);
+    }
+    let line = |with: bool| -> Vec<Pos2> {
+        (0..POINTS)
+            .filter(|i| h.clear[*i])
+            .map(|i| pos2(x(pitch(i)), y(h.db[i] + if with { curve(bands, pitch(i)) } else { 0.0 })))
+            .collect()
+    };
+    p.add(egui::Shape::line(line(false), Stroke::new(1.5, t.tones[2])));
+    if !bands.is_empty() {
+        p.add(egui::Shape::line(line(true), Stroke::new(2.0, t.accent)));
+    }
+    let mut at = outer.min + vec2(32.0, 12.0);
+    for (color, text) in [(t.tones[2], "as it is"), (t.accent, "with the curve")] {
+        p.hline(at.x..=at.x + 16.0, at.y, Stroke::new(2.0, color));
+        let g = p.text(at + vec2(22.0, 0.0), Align2::LEFT_CENTER, text, theme::body(11.0), t.dim);
+        at.x = g.right() + 16.0;
+    }
 }
 
 /// What every speaker is called at the end says nothing.
@@ -947,8 +1307,8 @@ pub fn window() -> Result<(), String> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Speaker EQ")
         .with_app_id("speaker-eq")
-        .with_inner_size([920.0, 640.0])
-        .with_min_inner_size([760.0, 520.0]);
+        .with_inner_size([940.0, 700.0])
+        .with_min_inner_size([830.0, 580.0]);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("speaker-eq", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, false)))))
         .map_err(|e| format!("The window could not be opened: {e}"))

@@ -3,35 +3,48 @@
 use crate::model::{Band, MOST, RATE, Shape, Speaker};
 use foley_dsp::{
     BLOCK, Fx, Line, Smooth,
-    filter::{Coef, Kind, Svf},
+    filter::{Coef, Kind, Pole, Svf, pole_k},
     gain, smooth_k, spec,
 };
+
+/// The points of the user, and two for low volume.
+const ALL: usize = MOST + 2;
 
 /// Settings in a form that can be handed to the sound thread.
 #[derive(Copy, Clone, Debug)]
 pub struct Plan {
     pub on: bool,
-    bands: [Option<Band>; MOST],
+    bands: [Option<Band>; ALL],
     gain: f32,
     sides: [f32; 2],
     mono: bool,
     night: bool,
+    deep: f32,
+    width: f32,
+    blend: f32,
 }
 
 impl Plan {
-    pub fn new(s: &Speaker) -> Self {
-        let mut bands = [None; MOST];
+    /// `volume` is that of the speaker, in decibels.
+    pub fn new(s: &Speaker, volume: f32) -> Self {
+        let mut bands = [None; ALL];
         for (to, from) in bands.iter_mut().zip(&s.bands) {
             *to = Some(*from).filter(|b| b.on);
+        }
+        for (to, from) in bands[MOST..].iter_mut().zip(s.quiet(volume)) {
+            *to = Some(from).filter(|b| b.on);
         }
         let b = s.balance.clamp(-1.0, 1.0);
         Plan {
             on: s.on,
             bands,
-            gain: gain(s.level - s.headroom()),
+            gain: gain(s.level - s.headroom(volume)),
             sides: [1.0 - b.max(0.0), 1.0 + b.min(0.0)],
             mono: s.mono,
             night: s.night,
+            deep: s.deep.clamp(0.0, 1.0),
+            width: s.width.clamp(0.0, 2.0),
+            blend: s.blend.clamp(0.0, 1.0),
         }
     }
 }
@@ -112,9 +125,54 @@ impl Point {
     }
 }
 
+/// Makes the second and third harmonic of lows. Ears hear the low tone they
+/// belong to, even when the speaker cannot play it.
+struct Deep {
+    low: Coef,
+    keep: [Coef; 2],
+    past: [[Svf; 2]; 2],
+    level: f32,
+    fall: f32,
+}
+
+impl Deep {
+    fn new() -> Self {
+        Deep {
+            low: Coef::new(Kind::LowPass, 110.0, 0.707, 0.0, RATE),
+            keep: [Coef::new(Kind::HighPass, 95.0, 0.707, 0.0, RATE), Coef::new(Kind::LowPass, 420.0, 0.707, 0.0, RATE)],
+            past: [[Svf::default(); 2]; 2],
+            level: 0.0,
+            fall: smooth_k(60.0, RATE),
+        }
+    }
+    fn next(&mut self, x: f32) -> f32 {
+        let a = self.past[0][0].next(&self.low, x);
+        let low = self.past[0][1].next(&self.low, a);
+        let size = low.abs();
+        self.level = if size > self.level { size } else { self.level + (size - self.level) * self.fall };
+        // These two curves turn a tone into exactly its second and third
+        // harmonic. Following the level keeps that true for quiet sound.
+        let u = low / self.level.max(1e-5);
+        let h = self.level * (0.8 * (2.0 * u * u - 1.0) + 0.5 * (4.0 * u * u * u - 3.0 * u));
+        let b = self.past[1][0].next(&self.keep[0], h);
+        self.past[1][1].next(&self.keep[1], b)
+    }
+}
+
+/// Samples a sound needs around the head.
+const HEAD: usize = 14;
+
 pub struct Chain {
     k: f32,
-    points: [Point; MOST],
+    deep: Deep,
+    deep_amount: Smooth,
+    width: Smooth,
+    blend: Smooth,
+    /// The lows of the difference between the sides, and their past.
+    near: Pole,
+    far: [f32; HEAD],
+    far_at: usize,
+    points: [Point; ALL],
     gain: Smooth,
     sides: [Smooth; 2],
     mono: Smooth,
@@ -140,6 +198,13 @@ impl Chain {
     pub fn new(p: &Plan) -> Self {
         let mut c = Chain {
             k: smooth_k(20.0, RATE),
+            deep: Deep::new(),
+            deep_amount: Smooth::new(0.0),
+            width: Smooth::new(1.0),
+            blend: Smooth::new(0.0),
+            near: Pole::default(),
+            far: [0.0; HEAD],
+            far_at: 0,
             points: std::array::from_fn(|_| Point {
                 shape: None,
                 want: None,
@@ -165,7 +230,10 @@ impl Chain {
         c.set(p);
         // At the start there is nothing to glide from.
         c.points.iter_mut().for_each(|p| p.amount.jump());
-        [&mut c.gain, &mut c.mono, &mut c.night, &mut c.on].into_iter().chain(&mut c.sides).for_each(|s| s.jump());
+        [&mut c.gain, &mut c.mono, &mut c.night, &mut c.on, &mut c.deep_amount, &mut c.width, &mut c.blend]
+            .into_iter()
+            .chain(&mut c.sides)
+            .for_each(|s| s.jump());
         c
     }
 
@@ -175,6 +243,9 @@ impl Chain {
         self.sides.iter_mut().zip(p.sides).for_each(|(s, v)| s.set(v));
         self.mono.set(p.mono as u8 as f32);
         self.night.set(p.night as u8 as f32);
+        self.deep_amount.set(p.deep);
+        self.width.set(p.width);
+        self.blend.set(p.blend);
         self.on.set(p.on as u8 as f32);
     }
 
@@ -189,6 +260,26 @@ impl Chain {
 
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
         l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).for_each(|(l, r)| self.block(l, r));
+    }
+
+    /// Width and blend. Both change only what differs between the sides, so
+    /// voices in the middle stay exactly as they are.
+    fn sides_apart(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let still = |s: &Smooth, v: f32| s.target() == v && (s.value() - v).abs() < 1e-4;
+        if still(&self.width, 1.0) && still(&self.blend, 0.0) {
+            return;
+        }
+        let low = pole_k(700.0, RATE);
+        for (l, r) in l.iter_mut().zip(r) {
+            let (m, s) = ((*l + *r) * 0.5, (*l - *r) * 0.5);
+            let s = s * self.width.next(self.k);
+            // The other ear gets the lows too, a moment later.
+            let near = self.near.low(s, low);
+            let far = std::mem::replace(&mut self.far[self.far_at], near);
+            self.far_at = (self.far_at + 1) % HEAD;
+            let s = s - (near + far) * 0.32 * self.blend.next(self.k);
+            (*l, *r) = (m + s, m - s);
+        }
     }
 
     fn block(&mut self, l: &mut [f32], r: &mut [f32]) {
@@ -209,6 +300,14 @@ impl Chain {
             l[i] = a + (b - a) * m;
             r[i] = b + (a - b) * m;
         }
+        if self.deep_amount.target() > 0.0 || self.deep_amount.value() > 1e-4 {
+            for i in 0..n {
+                let h = self.deep.next((l[i] + r[i]) * 0.5) * self.deep_amount.next(k);
+                l[i] += h;
+                r[i] += h;
+            }
+        }
+        self.sides_apart(l, r);
         self.points.iter_mut().for_each(|p| p.run(l, r, k));
         if self.night.target() > 0.0 || self.night.value() > 1e-3 {
             let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
@@ -274,12 +373,12 @@ mod tests {
         for (name, _, g) in READY {
             let s = on(sliders(g));
             for hz in [40.0, 100.0, 330.0, 1000.0, 3000.0, 9000.0] {
-                let mut c = Chain::new(&Plan::new(&s));
+                let mut c = Chain::new(&Plan::new(&s, 0.0));
                 let x: Vec<f32> = (0..48_000).map(|i| (i as f32 * hz / RATE * std::f32::consts::TAU).sin() * 0.1).collect();
                 let (mut l, mut r) = (x.clone(), x.clone());
                 c.run(&mut l, &mut r);
                 let got = db(rms(&l[24_000..]) / rms(&x[24_000..]));
-                let want = curve(&s.bands, hz) - s.headroom();
+                let want = curve(&s.bands, hz) - s.headroom(0.0);
                 assert!((got - want).abs() < 0.1, "{name} at {hz} Hz: {got} instead of {want}");
             }
         }
@@ -289,7 +388,7 @@ mod tests {
     fn switched_off_nothing_changes_but_the_time() {
         let mut s = on(sliders(READY[1].2));
         s.on = false;
-        let mut c = Chain::new(&Plan::new(&s));
+        let mut c = Chain::new(&Plan::new(&s, 0.0));
         let x = noise(20_000, 1.0);
         let (mut l, mut r) = (x.clone(), x.clone());
         c.run(&mut l, &mut r);
@@ -302,7 +401,7 @@ mod tests {
     fn boosts_never_pass_full_level() {
         let mut s = on(sliders([12.0; 10]));
         (s.room, s.level) = (false, 12.0);
-        let mut c = Chain::new(&Plan::new(&s));
+        let mut c = Chain::new(&Plan::new(&s, 0.0));
         let (mut l, mut r) = (noise(96_000, 1.0), noise(96_000, 0.9));
         c.run(&mut l, &mut r);
         assert!(l.iter().chain(&r).all(|v| v.abs() <= 1.0));
@@ -313,11 +412,12 @@ mod tests {
     fn changes_do_not_click_and_do_not_allocate() {
         let plans: Vec<Plan> = READY
             .iter()
-            .map(|p| Plan::new(&on(sliders(p.2))))
+            .map(|p| Plan::new(&on(sliders(p.2)), 0.0))
             .chain([
-                Plan::new(&on(vec![Band::new(Shape::LowCut, 200.0, 0.0, 0.7), Band::new(Shape::HighShelf, 3000.0, -9.0, 0.7)])),
-                Plan::new(&Speaker { night: true, mono: true, balance: 0.7, ..on(sliders([3.0; 10])) }),
-                Plan::new(&Speaker::default()),
+                Plan::new(&on(vec![Band::new(Shape::LowCut, 200.0, 0.0, 0.7), Band::new(Shape::HighShelf, 3000.0, -9.0, 0.7)]), 0.0),
+                Plan::new(&Speaker { night: true, mono: true, balance: 0.7, ..on(sliders([3.0; 10])) }, 0.0),
+                Plan::new(&Speaker { deep: 0.4, width: 1.5, blend: 0.8, loudness: 1.0, ..on(vec![]) }, -25.0),
+                Plan::new(&Speaker::default(), 0.0),
             ])
             .collect();
         let mut c = Chain::new(&plans[0]);
@@ -337,8 +437,63 @@ mod tests {
     }
 
     #[test]
+    fn small_speakers_get_harmonics_and_only_of_lows() {
+        let level = |x: &[f32], hz: f32| {
+            let (mut a, mut b) = (0.0f64, 0.0f64);
+            for (i, v) in x.iter().enumerate() {
+                let w = (i as f64 * hz as f64 / RATE as f64) * std::f64::consts::TAU;
+                (a, b) = (a + *v as f64 * w.cos(), b + *v as f64 * w.sin());
+            }
+            (2.0 * (a * a + b * b).sqrt() / x.len() as f64) as f32
+        };
+        let play = |hz: f32, size: f32| {
+            let mut c = Chain::new(&Plan::new(&Speaker { deep: 1.0, ..on(vec![]) }, 0.0));
+            let mut l: Vec<f32> = (0..96_000).map(|i| (i as f32 * hz / RATE * std::f32::consts::TAU).sin() * size).collect();
+            let mut r = l.clone();
+            c.run(&mut l, &mut r);
+            l.split_off(48_000)
+        };
+        let x = play(60.0, 0.2);
+        let (one, two, three) = (level(&x, 60.0), level(&x, 120.0), level(&x, 180.0));
+        assert!((one - 0.2).abs() < 0.02 && two > 0.05 && three > 0.03, "{one} {two} {three}");
+        // The same picture ten times quieter.
+        let y = play(60.0, 0.02);
+        assert!((level(&y, 120.0) * 10.0 / two - 1.0).abs() < 0.1);
+        let z = play(1000.0, 0.2);
+        assert!(level(&z, 2000.0) < 0.0005 && x.iter().sum::<f32>().abs() / 48_000.0 < 0.001);
+    }
+
+    #[test]
+    fn width_and_blend_leave_the_middle_alone() {
+        let s = Speaker { width: 1.6, blend: 1.0, ..on(vec![]) };
+        let plain = |x: &[f32], y: &[f32], s: &Speaker| {
+            let mut c = Chain::new(&Plan::new(s, 0.0));
+            let (mut l, mut r) = (x.to_vec(), y.to_vec());
+            c.run(&mut l, &mut r);
+            (l, r)
+        };
+        let x = noise(48_000, 0.2);
+        let (a, _) = plain(&x, &x, &s);
+        let (b, _) = plain(&x, &x, &on(vec![]));
+        assert!(a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-6));
+        // A sound on the left only: the right ear gets the lows of it.
+        let zero = vec![0.0; 48_000];
+        let tone = |hz: f32| (0..48_000).map(|i| (i as f32 * hz / RATE * std::f32::consts::TAU).sin() * 0.2).collect::<Vec<f32>>();
+        let blend = Speaker { blend: 1.0, ..on(vec![]) };
+        let across = |hz: f32| {
+            let (l, r) = plain(&tone(hz), &zero, &blend);
+            db(rms(&r[24_000..]) / rms(&l[24_000..]))
+        };
+        let (low, high) = (across(100.0), across(6000.0));
+        assert!((-9.0..-4.0).contains(&low) && high < -20.0, "{low} dB in the lows, {high} dB in the highs");
+        // No width at all is mono.
+        let (l, r) = plain(&x, &zero, &Speaker { width: 0.0, ..on(vec![]) });
+        assert!(l.iter().zip(&r).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+
+    #[test]
     fn a_broken_sample_does_no_lasting_harm() {
-        let mut c = Chain::new(&Plan::new(&on(sliders(READY[1].2))));
+        let mut c = Chain::new(&Plan::new(&on(sliders(READY[1].2)), 0.0));
         let (mut l, mut r) = (vec![f32::NAN; 64], vec![f32::INFINITY; 64]);
         c.run(&mut l, &mut r);
         let (mut l, mut r) = (noise(48_000, 0.1), noise(48_000, 0.1));

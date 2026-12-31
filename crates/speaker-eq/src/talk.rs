@@ -33,6 +33,9 @@ pub struct Info {
     pub current: bool,
     /// The equaliser is in front of it.
     pub running: bool,
+    /// In decibels, as set by the volume keys.
+    pub volume: f32,
+    pub channels: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -17,6 +17,7 @@ use pipewire::{
     self as pw, keys,
     loop_::Timeout,
     metadata::{Metadata, MetadataListener},
+    node::{Node, NodeListener},
     properties::properties,
     spa::{self, pod::Pod},
     stream::{StreamFlags, StreamListener, StreamRc},
@@ -219,6 +220,9 @@ struct Sink {
     id: u32,
     node: String,
     name: String,
+    /// In decibels.
+    volume: f32,
+    channels: u32,
 }
 
 #[derive(Default)]
@@ -226,6 +230,29 @@ struct World {
     sinks: RefCell<Vec<Sink>>,
     default: RefCell<Option<String>>,
     changed: Cell<bool>,
+    /// The volume of a speaker moved.
+    turned: Cell<bool>,
+}
+
+impl World {
+    fn sink(&self, id: u32, f: impl FnOnce(&mut Sink) -> bool) {
+        if let Some(s) = self.sinks.borrow_mut().iter_mut().find(|s| s.id == id)
+            && f(s)
+        {
+            self.turned.set(true);
+        }
+    }
+}
+
+/// The volume in a node's properties, in decibels.
+fn volume(pod: &Pod) -> Option<f32> {
+    use spa::pod::{Value, ValueArray};
+    let (_, v) = spa::pod::deserialize::PodDeserializer::deserialize_any_from(pod.as_bytes()).ok()?;
+    let Value::Object(o) = v else { return None };
+    let v = o.properties.into_iter().find(|p| p.key == spa::sys::SPA_PROP_channelVolumes)?.value;
+    let Value::ValueArray(ValueArray::Float(v)) = v else { return None };
+    let loudest = v.iter().copied().fold(0.0, f32::max);
+    Some(foley_dsp::db(loudest).max(-90.0))
 }
 
 /// Runs until somebody asks it to stop, or the sound system goes away.
@@ -291,10 +318,11 @@ fn connected(
     let world: Rc<World> = Rc::default();
     let registry = core.get_registry_rc()?;
     let meta: Rc<RefCell<Option<(Metadata, MetadataListener)>>> = Rc::default();
+    let nodes: Rc<RefCell<BTreeMap<u32, (Node, NodeListener)>>> = Rc::default();
     let _registry = registry
         .add_listener_local()
         .global({
-            let (world, meta, registry) = (world.clone(), meta.clone(), registry.downgrade());
+            let (world, meta, nodes, registry) = (world.clone(), meta.clone(), nodes.clone(), registry.downgrade());
             move |g| {
                 let Some(p) = g.props else { return };
                 if g.type_ == pw::types::ObjectType::Metadata && p.get("metadata.name") == Some("default") {
@@ -319,13 +347,31 @@ fn connected(
                     return;
                 };
                 let name = p.get("node.description").or(p.get("node.nick")).unwrap_or(node);
-                world.sinks.borrow_mut().push(Sink { id: g.id, node: node.into(), name: name.into() });
+                world.sinks.borrow_mut().push(Sink { id: g.id, node: node.into(), name: name.into(), volume: 0.0, channels: 2 });
                 world.changed.set(true);
+                // Volume and channels are not in the list, so ask the node.
+                let Some(n) = registry.upgrade().and_then(|r| r.bind::<Node, _>(g).ok()) else { return };
+                let (id, w, v) = (g.id, world.clone(), world.clone());
+                let l = n
+                    .add_listener_local()
+                    .info(move |i| {
+                        let c = i.n_input_ports();
+                        w.sink(id, |s| c > 0 && std::mem::replace(&mut s.channels, c) != c);
+                    })
+                    .param(move |_, _, _, _, pod| {
+                        if let Some(db) = pod.and_then(volume) {
+                            v.sink(id, |s| (std::mem::replace(&mut s.volume, db) - db).abs() > 0.01);
+                        }
+                    })
+                    .register();
+                n.subscribe_params(&[spa::param::ParamType::Props]);
+                nodes.borrow_mut().insert(id, (n, l));
             }
         })
         .global_remove({
-            let world = world.clone();
+            let (world, nodes) = (world.clone(), nodes.clone());
             move |id| {
+                nodes.borrow_mut().remove(&id);
                 let mut s = world.sinks.borrow_mut();
                 let n = s.len();
                 s.retain(|s| s.id != id);
@@ -355,10 +401,11 @@ fn connected(
                     continue;
                 }
                 Ask::Speaker(from, node, s) => {
+                    let volume = world.sinks.borrow().iter().find(|s| s.node == node).map_or(0.0, |s| s.volume);
                     if let Some(f) = filters.get_mut(&node) {
                         // A full queue means the sound is paused. The last
                         // settings are sent again below.
-                        if f.plans.push(Plan::new(&s)).is_err() {
+                        if f.plans.push(Plan::new(&s, volume)).is_err() {
                             filters.remove(&node);
                         }
                     }
@@ -381,17 +428,31 @@ fn connected(
                 eprintln!("speaker-eq: the settings could not be saved: {e}");
             }
         }
-        if world.changed.replace(false) {
+        let turned = world.turned.replace(false);
+        if turned {
+            for s in world.sinks.borrow().iter() {
+                let (Some(f), Some(k)) = (filters.get_mut(&s.node), settings.speakers.get(&s.node)) else { continue };
+                if k.loudness > 0.0 {
+                    // If it does not fit, sound is paused, and a new one is made.
+                    if f.plans.push(Plan::new(k, s.volume)).is_err() {
+                        filters.remove(&s.node);
+                        world.changed.set(true);
+                    }
+                }
+            }
+        }
+        if world.changed.replace(false) || turned {
             let sinks = world.sinks.borrow();
-            filters.retain(|n, _| sinks.iter().any(|s| s.node == *n));
+            // Two channels only: a filter would fold surround sound down.
+            filters.retain(|n, _| sinks.iter().any(|s| s.node == *n && s.channels <= 2));
             for s in sinks.iter() {
                 let known =
                     settings.speakers.entry(s.node.clone()).or_insert_with(|| Speaker { name: s.name.clone(), ..Default::default() });
                 known.name.clone_from(&s.name);
                 // Speakers that never had an equaliser are left alone. One
                 // that is switched off stays in place, so comparing is instant.
-                if known.on && !filters.contains_key(&s.node) {
-                    match Filter::new(&core, &s.node, &s.name, &Plan::new(known)) {
+                if known.on && s.channels <= 2 && !filters.contains_key(&s.node) {
+                    match Filter::new(&core, &s.node, &s.name, &Plan::new(known, s.volume)) {
                         Ok(f) => {
                             filters.insert(s.node.clone(), f);
                         }
@@ -405,6 +466,8 @@ fn connected(
                 name: s.name.clone(),
                 current: default.as_ref() == Some(&s.node),
                 running: filters.contains_key(&s.node),
+                volume: s.volume,
+                channels: s.channels,
             });
             server.send(&News::Speakers(list.collect()));
         }

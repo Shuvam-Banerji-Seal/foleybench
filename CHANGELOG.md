@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-12-31)
+
+Speaker EQ:
+
+- **Measure this speaker.** Plays a tone, listens with a microphone, and suggests a curve. Reads calibration files of measuring microphones. Also as `speaker-eq measure`.
+- **Fuller when quiet** gives back the bass that ears lose at low volume, following the volume of the speaker.
+- **Bass for small speakers** adds overtones of deep notes.
+- **Width**, and a **blend** for headphones. Both leave the middle untouched.
+- Outputs with more than two channels are left alone.
+
 ## 0.3.2 (2026-12-31)
 
 - Speaker EQ: `speaker-eq autostart on` starts it at every login, like the setting in the window.

@@ -91,6 +91,14 @@ pub struct Speaker {
     pub mono: bool,
     /// Evens out loud and quiet.
     pub night: bool,
+    /// Fuller sound at low volume, from 0 to 1.
+    pub loudness: f32,
+    /// Lets small speakers suggest lows they cannot play, from 0 to 1.
+    pub deep: f32,
+    /// How far apart the sides are. 1 is as recorded.
+    pub width: f32,
+    /// Lets each ear hear some of the other side, as with speakers. 0 to 1.
+    pub blend: f32,
     /// Which preset this came from, until something is changed.
     pub preset: Option<String>,
 }
@@ -106,6 +114,10 @@ impl Default for Speaker {
             balance: 0.0,
             mono: false,
             night: false,
+            loudness: 0.0,
+            deep: 0.0,
+            width: 1.0,
+            blend: 0.0,
             preset: Some("Flat".into()),
         }
     }
@@ -117,13 +129,26 @@ pub fn curve(bands: &[Band], hz: f32) -> f32 {
 }
 
 impl Speaker {
+    /// What ears miss at low volume: a lift of the lows, and a small one of the
+    /// highs. `volume` is that of the speaker, in decibels.
+    ///
+    /// Fitted to ISO 226, which says how loud a tone has to be to sound as loud
+    /// as another. It stays within 0.7 dB of it down to 20 dB below full
+    /// volume, from 30 Hz to 12.5 kHz.
+    pub fn quiet(&self, volume: f32) -> [Band; 2] {
+        let a = (-volume).clamp(0.0, 30.0);
+        let (low, high) = (0.535 * a - 0.0006 * a * a, 0.142 * a);
+        let band = |shape, hz, db: f32, q| Band { on: self.loudness > 0.0, ..Band::new(shape, hz, db * self.loudness, q) };
+        [band(Shape::LowShelf, 130.0, low, 0.414), band(Shape::HighShelf, 9840.0, high, 1.2)]
+    }
+
     /// How far everything is turned down to make room for boosts.
-    pub fn headroom(&self) -> f32 {
+    pub fn headroom(&self, volume: f32) -> f32 {
         if !self.room {
             return 0.0;
         }
         let steps = 240;
-        let c: Vec<Coef> = self.bands.iter().filter(|b| b.on).map(|b| b.coef()).collect();
+        let c: Vec<Coef> = self.bands.iter().chain(&self.quiet(volume)).filter(|b| b.on).map(|b| b.coef()).collect();
         let level = |hz: f32| c.iter().map(|c| db(c.level(hz, RATE))).sum::<f32>();
         (0..=steps).map(|i| level(20.0 * 1000f32.powf(i as f32 / steps as f32))).fold(0.0, f32::max)
     }
@@ -220,15 +245,30 @@ mod tests {
     #[test]
     fn a_boost_makes_room_for_itself() {
         let mut s = Speaker { bands: vec![Band::new(Shape::Bell, 100.0, 6.0, 1.0)], ..Speaker::default() };
-        assert!((s.headroom() - 6.0).abs() < 0.05, "{}", s.headroom());
+        assert!((s.headroom(0.0) - 6.0).abs() < 0.05, "{}", s.headroom(0.0));
         s.bands[0].db = -6.0;
-        assert!(s.headroom() < 0.01);
+        assert!(s.headroom(0.0) < 0.01);
         s.room = false;
-        assert_eq!(s.headroom(), 0.0);
+        assert_eq!(s.headroom(0.0), 0.0);
         for (name, _, g) in READY {
             let s = Speaker { bands: sliders(g), ..Speaker::default() };
-            assert!((0.0..12.0).contains(&s.headroom()), "{name}: {}", s.headroom());
+            assert!((0.0..12.0).contains(&s.headroom(0.0)), "{name}: {}", s.headroom(0.0));
         }
+    }
+
+    /// Values of ISO 226:2003 for 80 and 60 phon, by its own formula.
+    #[test]
+    fn low_volume_is_made_up_for_as_ears_need_it() {
+        let s = Speaker { loudness: 1.0, ..Speaker::default() };
+        let b = s.quiet(-20.0);
+        for (hz, want) in
+            [(31.5, 9.4), (63.0, 7.6), (100.0, 6.2), (200.0, 3.9), (500.0, 1.2), (1000.0, 0.0), (8000.0, 0.3), (12_500.0, 3.2)]
+        {
+            let got = curve(&b, hz);
+            assert!((got - want).abs() < 0.8, "{hz} Hz: {got} instead of {want}");
+        }
+        assert_eq!(curve(&s.quiet(3.0), 50.0), 0.0);
+        assert!(curve(&Speaker::default().quiet(-20.0), 50.0) == 0.0);
     }
 
     #[test]

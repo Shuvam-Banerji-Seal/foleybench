@@ -13,9 +13,11 @@ Two sound apps for Linux, free and written in Rust:
 
 - **Each speaker has its own settings.** Laptop, soundbar and headphones each keep theirs, and they apply by themselves when you switch.
 - **Sliders and a curve.** Ten sliders to start with, or up to 20 points to drag, with the sound you hear drawn behind them.
+- **Hears your speaker.** Plays a tone, listens with a microphone where you sit, and suggests a curve that evens it out.
+- **Fuller when quiet.** Ears lose bass at low volume. It gives it back, following the volume keys.
 - **Clean.** Boosts make room for themselves, and a limiter catches the rest.
 - **Out of the way.** Works with every program. Volume keys and your choice of speaker stay as they are, and it keeps going when the window is closed.
-- Night mode, balance, mono, your own presets, files from AutoEq and Equalizer APO, and commands for shortcuts.
+- Bass for small speakers, width, a blend for headphones, night mode, balance, mono, your own presets, files from AutoEq and Equalizer APO, and commands for shortcuts.
 
 It needs PipeWire and WirePlumber 0.5 or later. [How to use it](docs/SPEAKER-EQ.md) · [Download](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest)
 
@@ -93,11 +95,11 @@ foleybench measure *.wav
 
 ## How far along it is
 
-This is version 0.3. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
+This is version 0.4. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
 
 - The exports for After Effects, Blender, REAPER, Shotcut and Kdenlive have not been opened in those programs. The After Effects script ran in a stand-in, FCPXML passes Apple's definition, and OpenTimelineIO was read with the official library. [Reports are welcome](https://github.com/Shuvam-Banerji-Seal/foleybench/issues).
 - It was developed on Arch Linux with Hyprland. Other desktops should work, but have not been tested.
-- Speaker EQ was compared with its own curve on the running system, and tried with laptop speakers and a Bluetooth soundbar. Headphones, USB devices and surround systems have not been tried.
+- Speaker EQ was compared with its own curve on the running system, and tried with laptop speakers and a Bluetooth soundbar. Its measuring was tried with the soundbar and a built-in microphone. Headphones, USB devices and measuring microphones have not been tried. Surround outputs are left alone.
 - CLAP effects work, but their own windows are not shown; you get a control for every setting. The LSP and Dragonfly plugins load, and a mix through the LSP equaliser was compared sample by sample. Others have not been tried. What a plugin keeps outside its settings, such as a loaded file, is not saved. LV2 and VST3 are not there.
 
 See the [plan](docs/PLAN.md) and the [feature list](docs/FEATURES.md).

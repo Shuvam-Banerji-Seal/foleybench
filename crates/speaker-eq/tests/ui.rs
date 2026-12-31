@@ -4,6 +4,7 @@ use egui::vec2;
 use egui_kittest::{Harness, kittest::Queryable};
 use speaker_eq::{
     app::App,
+    measure::{Heard, POINTS, pitch},
     model::{READY, Settings, Speaker, curve, sliders},
     service::BARS,
     talk::{Info, News},
@@ -28,7 +29,8 @@ fn open(size: [f32; 2]) -> Harness<'static, App> {
         Speaker { name: "EnBar Pro".into(), on: true, bands: sliders(READY[1].2), preset: Some(READY[1].0.into()), ..Default::default() };
     s.speakers.insert(BAR.into(), bar);
     a.hear(News::Settings(s));
-    let info = |node: &str, name: &str, current| Info { node: node.into(), name: name.into(), current, running: true };
+    let info =
+        |node: &str, name: &str, current| Info { node: node.into(), name: name.into(), current, running: true, volume: -12.0, channels: 2 };
     a.hear(News::Speakers(vec![info(LAPTOP, "Built-in Audio Analog Stereo", false), info(BAR, "EnBar Pro", true)]));
     let bars = (0..BARS).map(|i| (-22.0 - i as f32 * 0.35 - (i as f32 * 0.7).sin() * 7.0 - (i as f32 * 0.23).cos() * 6.0) as i16).collect();
     a.hear(News::Levels { node: BAR.into(), input: [0.4, 0.33], output: [0.31, 0.27], cut: 0.0, bars });
@@ -50,7 +52,9 @@ fn click(h: &mut Harness<App>, name: &str) {
 
 #[test]
 fn the_speaker_in_use_is_shown_first() {
-    let mut h = open([920.0, 640.0]);
+    let mut h = open([940.0, 700.0]);
+    h.state_mut().edit(false, |s| (s.loudness, s.deep) = (0.5, 0.25));
+    h.run_steps(3);
     save(&mut h, "bar");
     assert_eq!(h.state().node().as_deref(), Some(BAR));
     assert_eq!(h.state().speaker().preset.as_deref(), Some("Bass up"));
@@ -62,7 +66,7 @@ fn the_speaker_in_use_is_shown_first() {
 
 #[test]
 fn presets_switch_it_on_and_can_be_undone() {
-    let mut h = open([920.0, 640.0]);
+    let mut h = open([940.0, 700.0]);
     click(&mut h, "Built-in Audio Analog Stereo");
     click(&mut h, "Clear voices");
     let s = h.state().speaker();
@@ -78,7 +82,7 @@ fn presets_switch_it_on_and_can_be_undone() {
 
 #[test]
 fn sliders_move_with_the_mouse_and_the_keys() {
-    let mut h = open([920.0, 640.0]);
+    let mut h = open([940.0, 700.0]);
     click(&mut h, "Flat");
     let r = h.get_by_label("1000 Hz").rect();
     let from = r.center();
@@ -109,7 +113,7 @@ fn sliders_move_with_the_mouse_and_the_keys() {
 
 #[test]
 fn a_point_is_added_with_a_double_click_and_dragged() {
-    let mut h = open([920.0, 640.0]);
+    let mut h = open([940.0, 700.0]);
     click(&mut h, "Flat");
     let r = h.get_by_label("Curve of the equaliser").rect();
     let at = r.center() + vec2(12.0, -60.0);
@@ -140,7 +144,7 @@ fn a_point_is_added_with_a_double_click_and_dragged() {
 
 #[test]
 fn files_of_other_equalisers_become_presets() {
-    let mut h = open([920.0, 640.0]);
+    let mut h = open([940.0, 700.0]);
     h.state_mut().import(
         "My headphones",
         "Preamp: -6 dB\nFilter 1: ON PK Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON HSC Fc 9000 Hz Gain -3 dB Q 0.7",
@@ -154,7 +158,7 @@ fn files_of_other_equalisers_become_presets() {
 
 #[test]
 fn it_fits_a_small_window() {
-    let mut h = open([760.0, 520.0]);
+    let mut h = open([830.0, 580.0]);
     let mut list = h.state().speakers.clone();
     for i in 1..4 {
         list.push(Info {
@@ -162,14 +166,84 @@ fn it_fits_a_small_window() {
             name: format!("Radeon High Definition Audio Controller Pro {i}"),
             current: false,
             running: false,
+            volume: 0.0,
+            channels: 2,
         });
     }
     h.state_mut().hear(News::Speakers(list));
     h.run_steps(3);
     save(&mut h, "small");
-    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(760.0, 520.0));
-    for name in ["3 more \u{e136}", "Night", "Mono", "Make room for boosts", "Settings", "Equaliser", "Remove", "Save"] {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(830.0, 580.0));
+    for name in [
+        "3 more \u{e136}",
+        "Night",
+        "Mono",
+        "Make room for boosts",
+        "Settings",
+        "Equaliser",
+        "Remove",
+        "Save",
+        "Headphone blend",
+        "Measure this speaker…",
+    ] {
         let r = h.get_by_label(name).rect();
         assert!(window.contains_rect(r), "{name} is outside: {r:?}");
     }
+}
+
+#[test]
+fn a_measurement_becomes_a_preset() {
+    let mut h = open([940.0, 700.0]);
+    click(&mut h, "Measure this speaker…");
+    save(&mut h, "listen");
+    assert!(h.query_by_label("Start").is_some());
+    // A speaker that is loud at 200 Hz and weak at 2 kHz.
+    let level = |i: usize| {
+        let bump = |at: f32| (-((pitch(i) / at).log2() * 1.6).powi(2)).exp();
+        -0.8 * (pitch(i) / 1000.0).log2() + 7.0 * bump(200.0) - 5.0 * bump(2000.0) + (i as f32 * 1.9).sin() * 0.8
+    };
+    let heard = Heard { db: (0..POINTS).map(level).collect(), clear: vec![true; POINTS], exact: false };
+    h.state_mut().show_heard(heard);
+    h.run_steps(4);
+    save(&mut h, "heard");
+    click(&mut h, "Use this curve");
+    let s = h.state().speaker();
+    assert_eq!(s.preset.as_deref(), Some("EnBar Pro (measured)"));
+    assert!(curve(&s.bands, 200.0) < -4.0 && curve(&s.bands, 2000.0) > 2.0, "{:?}", s.bands);
+    assert!(h.query_by_label("Use this curve").is_none());
+}
+
+#[test]
+fn surround_outputs_are_left_alone() {
+    let mut h = open([940.0, 700.0]);
+    let mut list = h.state().speakers.clone();
+    list.iter_mut().for_each(|s| s.channels = 6);
+    h.state_mut().hear(News::Speakers(list));
+    h.run_steps(3);
+    assert!(h.query_by_label("This output has 6 channels").is_some());
+    assert!(h.query_by_label("Equaliser").is_none());
+}
+
+#[test]
+fn a_failed_measurement_puts_everything_back() {
+    let mut h = open([940.0, 700.0]);
+    let before = h.state().speaker();
+    assert!(before.on);
+    click(&mut h, "Measure this speaker…");
+    // This speaker exists in the test only, so it cannot be opened.
+    h.get_by_label("Start").click();
+    h.run_steps(1);
+    h.run_steps(1);
+    assert!(!h.state().speaker().on, "it has to be heard without the equaliser");
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.run_steps(1);
+        if h.query_by_label("Try again").is_some() {
+            break;
+        }
+    }
+    assert!(h.query_by_label("Try again").is_some());
+    assert_eq!(h.state().speaker(), before);
+    click(&mut h, "Close");
+    assert!(h.query_by_label("Try again").is_none());
 }

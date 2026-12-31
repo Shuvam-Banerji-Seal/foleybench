@@ -180,6 +180,57 @@ pub fn find_chirps(x: &[f32], chirp: &[f32], count: usize, rate: u32) -> Vec<(f6
         .collect()
 }
 
+/// Plays a sound through an output and records it with a microphone, from
+/// before it starts until `after` seconds past its end. `done` hears how far it
+/// is, from 0 to 1, and stops it by returning false.
+pub fn play_and_record(
+    output: Option<&str>,
+    input: Option<&str>,
+    sound: &[f32],
+    after: f32,
+    rate: u32,
+    mut done: impl FnMut(f32) -> bool,
+) -> Result<Vec<f32>, DeviceError> {
+    let mut mic = Recorder::open(input, rate)?;
+    let device = match output {
+        Some(id) => find(host().output_devices(), id)?,
+        None => host().default_output_device().ok_or(DeviceError::None)?,
+    };
+    // Bluetooth and sleeping speakers need a moment.
+    let lead = rate as usize * 12 / 10;
+    let total = lead + sound.len() + (after * rate as f32) as usize;
+    let (x, mut at) = (sound.to_vec(), 0usize);
+    let stream = device
+        .build_output_stream(
+            StreamConfig { channels: 2, sample_rate: rate, buffer_size: BufferSize::Default },
+            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                for f in out.chunks_mut(2) {
+                    f.fill(at.checked_sub(lead).and_then(|k| x.get(k)).copied().unwrap_or(0.0));
+                    at += 1;
+                }
+            },
+            |_| {},
+            None,
+        )
+        .map_err(|e| DeviceError::Open(e.to_string()))?;
+    stream.play().map_err(|e| DeviceError::Open(e.to_string()))?;
+    let mut raw = vec![];
+    let begun = Instant::now();
+    let wanted = total * mic.channels;
+    while raw.len() < wanted {
+        std::thread::sleep(Duration::from_millis(30));
+        mic.take(&mut raw);
+        if !done((raw.len() as f32 / wanted as f32).min(1.0)) {
+            return Err(DeviceError::NotHeard);
+        }
+        if begun.elapsed().as_secs_f32() > total as f32 / rate as f32 + 3.0 {
+            // A microphone that sends nothing at all.
+            return Err(DeviceError::NoInput);
+        }
+    }
+    Ok(raw.chunks(mic.channels).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect())
+}
+
 /// Plays chirps through an output and listens for them. Returns how many
 /// milliseconds later than reported the sound really arrives. The recording is
 /// thrown away. Takes about five seconds.

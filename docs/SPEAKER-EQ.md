@@ -20,11 +20,29 @@ The bars behind the curve are what you hear right now, after the equaliser.
 |---|---|
 | Level | Louder or quieter as a whole. The volume keys still work as always |
 | Balance | More left or more right |
+| Fuller when quiet | Ears hear less bass at low volume. This gives it back, and follows the volume of the speaker by itself. A thin line in the graph shows how much |
+| Bass for small speakers | Adds overtones of deep notes, so you hear them although the speaker cannot play them |
+| Width | How far apart left and right are. Voices in the middle stay as they are |
+| Headphone blend | Lets each ear hear some of the other side, as with speakers. Less tiring with headphones |
 | Night | Evens out loud and quiet, so voices stay clear and effects do not wake anybody |
 | Mono | Both sides play the same |
 | Make room for boosts | A boost can push loud music past what a speaker can take. This turns everything down by as much, so it stays clean. Without it, a limiter catches the peaks |
 
 Closing the window does not stop the equaliser. To have it after every login, choose **Start with the computer** in the menu at the top right. *Stop the equaliser and quit* is there too.
+
+## Measuring a speaker
+
+**Measure this speaker** plays a rising tone three times, listens with a microphone, and suggests a curve that evens out what arrives where you sit.
+
+![What was heard, and what the suggested curve makes of it](images/speaker-eq-measure.webp)
+
+Put the microphone, or the laptop, where your head usually is. Between the tones, move it a hand's width: echoes make holes that are different at every spot, and three spots together show what belongs to the speaker.
+
+Take it as a starting point for your ears. Built-in microphones are not exact, above all in the highs, so highs are corrected less. With a measuring microphone, open its calibration file first. Lows the speaker cannot play are left alone, and holes are filled up only a little.
+
+On the computer it was made on, a soundbar went from 4.1 to 4.5 dB of unevenness to 2.5 dB, measured again with the curve switched on.
+
+`speaker-eq measure` does the same in a terminal, and `speaker-eq measure --check` only listens, so you can compare before and after.
 
 ## Settings for your headphones
 
@@ -49,6 +67,6 @@ It needs PipeWire and WirePlumber 0.5 or later. WirePlumber puts it between all 
 
 It adds about 2 ms of delay. When it is switched off, sound passes through unchanged, bit for bit. Speakers that never had an equaliser are left alone.
 
-It handles two channels. Do not switch it on for a surround system, or everything is mixed down to stereo.
+It works with two channels, and stays away from outputs with more, so surround sound is not folded down.
 
 Settings are in `~/.config/speaker-eq/settings.json`.

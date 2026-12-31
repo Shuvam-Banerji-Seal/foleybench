@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod chain;
+pub mod measure;
 pub mod model;
 pub mod service;
 pub mod start;

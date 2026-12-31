@@ -1,8 +1,8 @@
 //! Speaker EQ: an equaliser for everything your speakers play.
 
 use speaker_eq::{
-    app,
-    model::{READY, sliders},
+    app, measure,
+    model::{READY, Settings, Speaker, sliders},
     service, start,
     talk::{Ask, Client, Info, News},
 };
@@ -14,6 +14,11 @@ Speaker EQ: an equaliser for everything your speakers play
   speaker-eq                       open the window
   speaker-eq on | off | toggle     switch it for the speaker in use
   speaker-eq preset NAME           load a preset, for example \"Clear voices\"
+  speaker-eq measure               hear the speaker in use with the microphone,
+                                   and suggest a curve as a preset
+      --check                      only listen, with the equaliser as it is
+      --level 0..1                 play more quietly
+      --mic FILE                   calibration of a measuring microphone
   speaker-eq status                what is on, and which presets there are
   speaker-eq autostart on | off    start it at every login, or not
   speaker-eq stop                  stop the background part
@@ -41,6 +46,7 @@ fn main() -> ExitCode {
         [c @ ("on" | "off" | "toggle" | "status")] => command(c, ""),
         ["autostart", x @ ("on" | "off")] => start::enable(*x == "on"),
         ["preset", name] => command("preset", name),
+        ["measure", rest @ ..] => measure(rest),
         _ => Err(format!("This is not known. See below.\n\n{HELP}")),
     };
     match done {
@@ -52,7 +58,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn command(what: &str, name: &str) -> Result<(), String> {
+/// Connects, and hears the settings and which speakers there are.
+fn connect() -> Result<(Client, Settings, Vec<Info>), String> {
     start::service()?;
     let mut tries = 0;
     let mut c = loop {
@@ -77,7 +84,75 @@ fn command(what: &str, name: &str) -> Result<(), String> {
             break;
         }
     }
-    let settings = settings.ok_or("The background part ended.")?;
+    Ok((c, settings.ok_or("The background part ended.")?, list))
+}
+
+fn measure(args: &[&str]) -> Result<(), String> {
+    let (mut level, mut check, mut mic) = (1.0f32, false, None);
+    let mut a = args.iter();
+    while let Some(x) = a.next() {
+        match *x {
+            "--check" => check = true,
+            "--level" => {
+                let v = a.next().and_then(|v| v.parse().ok()).filter(|v| (0.0..=1.0).contains(v));
+                level = v.ok_or("--level needs a number from 0 to 1")?;
+            }
+            "--mic" => {
+                let f = a.next().ok_or("--mic needs a file")?;
+                let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                mic = Some(measure::calibration(&text).ok_or(format!("{f} has no lines with a pitch and a level"))?);
+            }
+            x => return Err(format!("{x} is not known. See speaker-eq --help")),
+        }
+    }
+    let (mut c, settings, list) = connect()?;
+    let now = list.iter().find(|s| s.current).ok_or("No speaker is in use.")?;
+    let s = settings.speakers.get(&now.node).cloned().unwrap_or_default();
+    let text = |e: std::io::Error| e.to_string();
+    // It has to be heard as it is.
+    let hide = s.on && !check;
+    if hide {
+        c.ask(&Ask::Speaker(0, now.node.clone(), Speaker { on: false, ..s.clone() })).map_err(text)?;
+    }
+    println!("{} plays a rising tone three times. Put the microphone where you listen, and stay quiet.", now.name);
+    let mut last = None;
+    let heard = measure::listen(&now.node, None, level, |step, _| {
+        if last.replace(step) != Some(step) {
+            match step {
+                measure::Step::Tone(i) => println!("  Tone {} of {}", i + 1, measure::PLACES),
+                measure::Step::Move(_) => println!("  Now move the microphone a hand's width."),
+            }
+        }
+        true
+    });
+    if hide {
+        c.ask(&Ask::Speaker(0, now.node.clone(), s)).map_err(text)?;
+    }
+    let mut heard = heard?;
+    if let Some(m) = mic {
+        heard.correct(&m);
+    }
+    let (low, high) = heard.range();
+    println!("It plays from about {low:.0} to {high:.0} Hz.");
+    if check {
+        println!("Unevenness: {:.1} dB", heard.uneven(&[]));
+        return Ok(());
+    }
+    let bands = heard.suggest();
+    println!("Unevenness: {:.1} dB now, about {:.1} dB with these points:", heard.uneven(&[]), heard.uneven(&bands));
+    for b in &bands {
+        println!("  {:>6.0} Hz  {:>+5.1} dB  Q {:.2}", b.hz, b.db, b.q);
+    }
+    let mut presets = settings.presets;
+    let name = format!("{} (measured)", now.name);
+    presets.insert(name.clone(), bands);
+    c.ask(&Ask::Presets(0, presets)).map_err(text)?;
+    println!("Saved as a preset. To use it: speaker-eq preset \"{name}\"");
+    Ok(())
+}
+
+fn command(what: &str, name: &str) -> Result<(), String> {
+    let (mut c, settings, list) = connect()?;
     if what == "status" {
         for i in &list {
             let s = settings.speakers.get(&i.node).cloned().unwrap_or_default();
@@ -102,5 +177,5 @@ fn command(what: &str, name: &str) -> Result<(), String> {
         }
     }
     println!("{}: {}", now.name, if s.on { s.preset.clone().unwrap_or("on".into()) } else { "off".into() });
-    c.ask(&Ask::Speaker(0, now.node.clone(), s)).map_err(text)
+    c.ask(&Ask::Speaker(0, now.node.clone(), s)).map_err(|e| e.to_string())
 }
