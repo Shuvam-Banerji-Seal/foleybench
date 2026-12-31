@@ -15,6 +15,7 @@ Speaker EQ: an equaliser for everything your speakers play
   speaker-eq on | off | toggle     switch it for the speaker in use
   speaker-eq preset NAME           load a preset, for example \"Clear voices\"
   speaker-eq status                what is on, and which presets there are
+  speaker-eq autostart on | off    start it at every login, or not
   speaker-eq stop                  stop the background part
   speaker-eq --service             run the background part here
 ";
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
             Err(_) => Err("It is not running.".into()),
         },
         [c @ ("on" | "off" | "toggle" | "status")] => command(c, ""),
+        ["autostart", x @ ("on" | "off")] => start::enable(*x == "on"),
         ["preset", name] => command("preset", name),
         _ => Err(format!("This is not known. See below.\n\n{HELP}")),
     };

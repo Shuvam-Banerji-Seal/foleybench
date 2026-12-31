@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (2026-12-31)
+
+- Speaker EQ: `speaker-eq autostart on` starts it at every login, like the setting in the window.
+
 ## 0.3.0 (2026-12-31)
 
 - **Speaker EQ**, a new app: an equaliser for everything your speakers play. Separate settings for every speaker, sliders and a curve to drag, presets, night mode, a limiter, import from AutoEq and Equalizer APO, and commands for shortcuts.

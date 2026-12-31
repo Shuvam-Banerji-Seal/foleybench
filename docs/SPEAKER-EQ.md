@@ -38,6 +38,7 @@ Good for shortcuts of your desktop:
 speaker-eq toggle                # on or off, for the speaker in use
 speaker-eq preset "Clear voices"
 speaker-eq status
+speaker-eq autostart on          # start at every login
 ```
 
 In Hyprland, for example: `bind = SUPER, E, exec, speaker-eq toggle`
