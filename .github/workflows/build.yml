@@ -11,7 +11,7 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 env:
-  PACKAGES: libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev clang pkg-config libxkbcommon-dev libwayland-dev libxcb1-dev
+  PACKAGES: libdbus-1-dev libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev clang pkg-config libxkbcommon-dev libwayland-dev libxcb1-dev
 jobs:
   check:
     runs-on: ubuntu-24.04

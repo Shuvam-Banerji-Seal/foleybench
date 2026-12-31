@@ -39,7 +39,7 @@ cd foleybench-*/ && ./install.sh          # into ~/.local; ./install.sh --uninst
 ```
 
 **From source:** needs Rust 1.95 and Clang, plus the headers of ALSA and PipeWire
-(Arch: `pacman -S rust clang alsa-lib pipewire`; Debian: `apt install clang libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev pkg-config libxkbcommon-dev libwayland-dev`).
+(Arch: `pacman -S rust clang alsa-lib pipewire dbus`; Debian: `apt install clang libdbus-1-dev libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev pkg-config libxkbcommon-dev libwayland-dev`).
 
 ```sh
 git clone https://github.com/Shuvam-Banerji-Seal/foleybench

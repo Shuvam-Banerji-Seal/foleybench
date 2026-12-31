@@ -25,7 +25,7 @@ Architecture: amd64
 Maintainer: Shuvam Banerji Seal <shuvam-banerji-seal@users.noreply.github.com>
 Section: sound
 Priority: optional
-Depends: libc6 (>= 2.39), libstdc++6, libasound2t64 | libasound2, libpipewire-0.3-0t64 | libpipewire-0.3-0, libxkbcommon0, libwayland-client0
+Depends: libc6 (>= 2.39), libstdc++6, libdbus-1-3, libasound2t64 | libasound2, libpipewire-0.3-0t64 | libpipewire-0.3-0, libxkbcommon0, libwayland-client0
 Recommends: ffmpeg, mesa-vulkan-drivers
 Homepage: https://github.com/Shuvam-Banerji-Seal/foleybench
 Description: Put sound to motion graphics

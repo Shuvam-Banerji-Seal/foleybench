@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-cpal = { version = "0.18.2", features = ["pipewire"] }
+cpal = { version = "0.18.2", features = ["pipewire", "realtime-dbus"] }
 ebur128 = "0.1.10"
 foley-core.workspace = true
 foley-dsp.workspace = true
