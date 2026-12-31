@@ -251,10 +251,61 @@ fn card(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'
                 knobs(ui, s, t, place, e, sp, |_| true);
             }
             _ if sp.params.len() > MANY => many(ui, s, t, place, e, sp),
+            _ if sp.kind.starts_with("clap:") => foreign(ui, s, t, place, e, sp, |_| true),
             _ => knobs(ui, s, t, place, e, sp, |_| true),
         }
     });
     ui.add_space(3.0);
+}
+
+/// Settings of a plugin, one per row. Their names are long, and nobody can
+/// guess what a switch does from its value.
+fn foreign(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'static Spec, show: impl Fn(&str) -> bool) {
+    let widgets = &mut ui.visuals_mut().widgets;
+    for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+        // Boxes and sliders in the colour of the card would be invisible.
+        w.bg_fill = t.deep;
+    }
+    for q in sp.params.iter().filter(|q| show(q.id)) {
+        let v = value(e, sp, q.id);
+        let now = v.round() as usize;
+        ui.horizontal(|ui| {
+            let w = ui.available_width();
+            ui.allocate_ui_with_layout(vec2(w * 0.46, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(w * 0.46);
+                ui.add(egui::Label::new(egui::RichText::new(q.name).color(t.dim).size(11.5)).truncate().selectable(false));
+            });
+            if q.choices.is_empty() {
+                let mut x = v;
+                ui.spacing_mut().slider_width = (ui.available_width() - 66.0).max(30.0);
+                let q2 = ui.add(egui::Slider::new(&mut x, q.min..=q.max).max_decimals(2)).on_hover_text("Double-click to reset");
+                if q2.double_clicked() {
+                    set(s, false, place, e.id, &[(q.id, q.default)]);
+                } else if q2.changed() {
+                    set(s, held(ui), place, e.id, &[(q.id, x)]);
+                }
+            } else if q.choices.len() == 2 && q.choices[0].eq_ignore_ascii_case("off") {
+                let mut on = now > 0;
+                if ui.checkbox(&mut on, "").accessible_name(q.name).changed() {
+                    set(s, false, place, e.id, &[(q.id, on as u8 as f32)]);
+                }
+            } else {
+                egui::ComboBox::from_id_salt((e.id, q.id))
+                    .selected_text(q.choices.get(now).copied().unwrap_or("?"))
+                    .width(ui.available_width() - 8.0)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for (i, c) in q.choices.iter().enumerate() {
+                            if ui.selectable_label(i == now, *c).clicked() {
+                                set(s, false, place, e.id, &[(q.id, i as f32)]);
+                            }
+                        }
+                    })
+                    .response
+                    .accessible_name(q.name);
+            }
+        });
+    }
 }
 
 /// More settings than this get a search field.
@@ -280,7 +331,7 @@ fn many(ui: &mut Ui, s: &mut Session, t: &Theme, place: Rack, e: &Effect, sp: &'
             }
         }
     }
-    knobs(ui, s, t, place, e, sp, |id| list.contains(&id));
+    foreign(ui, s, t, place, e, sp, |id| list.contains(&id));
     ui.data_mut(|m| m.insert_temp(key, (find, all)));
 }
 

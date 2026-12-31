@@ -1574,7 +1574,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foley-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "foley-drop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "raw-window-handle",
  "rustix 1.1.7",
@@ -1594,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "foley-dsp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "realfft",
  "signalsmith-stretch",
@@ -1602,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "foley-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "assert_no_alloc",
  "cpal",
@@ -1616,7 +1616,7 @@ dependencies = [
 
 [[package]]
 name = "foley-link"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "foley-core",
  "foley-dsp",
@@ -1625,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "foley-media"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "foley-core",
  "foley-dsp",
@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "foley-plugins"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clack-extensions",
  "clack-host",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "foleybench"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "egui",

@@ -74,7 +74,7 @@ This is version 0.2. It is tested on every change: editing with random sequences
 
 - The exports for After Effects, Blender, REAPER, Shotcut and Kdenlive have not been opened in those programs. The After Effects script ran in a stand-in, FCPXML passes Apple's definition, and OpenTimelineIO was read with the official library. [Reports are welcome](https://github.com/Shuvam-Banerji-Seal/foleybench/issues).
 - It was developed on Arch Linux with Hyprland. Other desktops should work, but have not been tested.
-- CLAP effects work, but their own windows are not shown; you get knobs for every setting. The LSP and Dragonfly plugins load, and a mix through the LSP equaliser was compared sample by sample. Others have not been tried. What a plugin keeps outside its settings, such as a loaded file, is not saved. LV2 and VST3 are not there.
+- CLAP effects work, but their own windows are not shown; you get a control for every setting. The LSP and Dragonfly plugins load, and a mix through the LSP equaliser was compared sample by sample. Others have not been tried. What a plugin keeps outside its settings, such as a loaded file, is not saved. LV2 and VST3 are not there.
 
 See the [plan](docs/PLAN.md) and the [feature list](docs/FEATURES.md).
 

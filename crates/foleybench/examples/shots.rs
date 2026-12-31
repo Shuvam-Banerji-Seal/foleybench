@@ -54,6 +54,23 @@ fn main() {
             a.s.view.rack_of_track = true;
         });
     }
+    // Needs an installed plugin: PLUGIN=in.lsp-plug.compressor_stereo
+    if let Ok(id) = std::env::var("PLUGIN") {
+        foley_plugins::set_program(PathBuf::from("target/release/foleybench"));
+        shot("plugin", [1440.0, 860.0], &|_| (), &|a| {
+            a.s.find_plugins(false);
+            let kind = format!("clap:{id}");
+            let place = foley_core::edit::Rack::Track(a.s.project().tracks[0].id);
+            a.s.track = a.s.project().tracks[0].id;
+            a.s.view.rack_of_track = true;
+            a.s.history.edit("Add effect", |p| {
+                p.rack_mut(place).into_iter().for_each(|r| r.clear());
+                p.add_effect(place, &kind)
+            });
+            a.s.history.edit("Add effect", |p| p.add_effect(place, "clap:com.example.gone"));
+            a.s.view.settings = std::env::var_os("SETTINGS").is_some();
+        });
+    }
     if want("light") {
         shot("light", [1440.0, 860.0], &|s| s.look = Look::Light, &|_| ());
     }
