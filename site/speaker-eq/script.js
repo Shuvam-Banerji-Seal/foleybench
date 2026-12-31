@@ -184,6 +184,17 @@
     play.start(0, .2);
     sound = { ctx, bands, low, room, look, out, data: new Float32Array(look.frequencyBinCount), bars: [], on: false };
   }
+  // Power of the music in every octave, and how much each counts for ears.
+  const MUSIC = [-12.7, -2.9, -6.4, -11.6, -12.9, -14.5, -19.2, -20.6, -19.4, -19.7], EARS = [-7, -2.2, -.7, -.2, 0, .3, 2.6, 3.6, 4, 4];
+  const match = () => {
+    let top = 0, plain = 0, shaped = 0;
+    for (let hz = 25; hz < 20000; hz *= 1.09) top = Math.max(top, curve(hz) + added(hz));
+    PITCH.forEach((hz, i) => {
+      const p = 10 ** ((MUSIC[i] + EARS[i]) / 10);
+      plain += p; shaped += p * 10 ** ((curve(hz) + added(hz) - top) / 10);
+    });
+    return 10 * Math.log10(shaped / plain);
+  };
   function tune() {
     if (!sound) return;
     const t = sound.ctx.currentTime, to = (p, v) => p.setTargetAtTime(v, t, .02);
@@ -192,7 +203,9 @@
     // Boosts make room for themselves, as in the app.
     let top = 0;
     if (!without) for (let hz = 25; hz < 20000; hz *= 1.09) top = Math.max(top, curve(hz) + added(hz));
-    to(sound.room.gain, 10 ** (-top / 20));
+    // Without the equaliser, it plays just as loud as with it. Otherwise the
+    // louder one would always seem better.
+    to(sound.room.gain, 10 ** ((without ? match() : -top) / 20));
     to(sound.out.gain, sound.on ? 10 ** ($("volume").value / 20) : 0);
   }
   $("play").addEventListener("click", async () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3 (2026-12-31)
+
+- Speaker EQ: "Hold to hear without" plays just as loud as with the equaliser. Before, it could be more than 5 dB louder, which made it seem better than it was.
+
 ## 0.4.2 (2026-12-31)
 
 - Speaker EQ: headphones in the socket of a laptop have their own settings now. Before, they got those of its speakers.

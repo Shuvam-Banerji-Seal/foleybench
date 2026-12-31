@@ -22,6 +22,7 @@ pub struct Plan {
     deep: f32,
     width: f32,
     blend: f32,
+    plain: bool,
 }
 
 impl Plan {
@@ -45,6 +46,7 @@ impl Plan {
             deep: s.deep.clamp(0.0, 1.0),
             width: s.width.clamp(0.0, 2.0),
             blend: s.blend.clamp(0.0, 1.0),
+            plain: s.plain,
         }
     }
 }
@@ -159,6 +161,33 @@ impl Deep {
     }
 }
 
+/// How loud something is to ears, over the last seconds: lows count less and
+/// highs a bit more, as in measurements of loudness for television.
+struct Loud {
+    weight: [Coef; 2],
+    past: [[Svf; 2]; 2],
+    power: f32,
+}
+
+impl Loud {
+    fn new() -> Self {
+        Loud {
+            weight: [Coef::new(Kind::HighPass, 38.0, 0.5, 0.0, RATE), Coef::new(Kind::HighShelf, 1680.0, 0.707, 4.0, RATE)],
+            past: Default::default(),
+            power: 0.0,
+        }
+    }
+    fn hear(&mut self, l: f32, r: f32) -> f32 {
+        let mut sum = 0.0;
+        for (x, past) in [l, r].into_iter().zip(&mut self.past) {
+            let a = past[0].next(&self.weight[0], x);
+            let b = past[1].next(&self.weight[1], a);
+            sum += b * b;
+        }
+        sum
+    }
+}
+
 /// Samples a sound needs around the head.
 const HEAD: usize = 14;
 
@@ -182,7 +211,18 @@ pub struct Chain {
     /// How much of all this is heard. Without it, sound passes untouched.
     on: Smooth,
     dry: [Line; 2],
+    /// Loudness without and with the equaliser, for a fair comparison.
+    loud: [Loud; 2],
+    /// How many samples were heard for it, up to its full memory.
+    heard: f32,
+    plain: Smooth,
+    even: Smooth,
+    /// The same limiter for the plain sound, in case it has to get louder.
+    fair: Box<dyn Fx>,
 }
+
+/// Seconds over which loudness is compared.
+const MEMORY: f32 = 4.0;
 
 fn effect(kind: &str, set: &[(&str, f32)]) -> Box<dyn Fx> {
     let s = spec(kind).unwrap_or_else(|| unreachable!("{kind} is built in"));
@@ -226,6 +266,11 @@ impl Chain {
             limiter: effect("limiter", &[("ceiling", -0.5), ("release", 120.0)]),
             on: Smooth::new(0.0),
             dry: [Line::new(4096), Line::new(4096)],
+            loud: [Loud::new(), Loud::new()],
+            heard: 0.0,
+            plain: Smooth::new(0.0),
+            even: Smooth::new(1.0),
+            fair: effect("limiter", &[("ceiling", -0.5), ("release", 120.0)]),
         };
         c.set(p);
         // At the start there is nothing to glide from.
@@ -247,6 +292,7 @@ impl Chain {
         self.width.set(p.width);
         self.blend.set(p.blend);
         self.on.set(p.on as u8 as f32);
+        self.plain.set(p.plain as u8 as f32);
     }
 
     /// Samples of delay. The same whether it is on or off.
@@ -260,6 +306,44 @@ impl Chain {
 
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
         l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).for_each(|(l, r)| self.block(l, r));
+    }
+
+    /// Keeps an ear on how loud both versions are, and puts the plain one in
+    /// place of the other when asked to, at the same loudness.
+    fn compare(&mut self, l: &mut [f32], r: &mut [f32], late: usize) {
+        let mut sums = [0.0; 2];
+        for i in 0..l.len() {
+            sums[0] += self.loud[0].hear(self.dry[0].get(late - i), self.dry[1].get(late - i));
+            sums[1] += self.loud[1].hear(l[i], r[i]);
+        }
+        let n = l.len() as f32;
+        // Silence says nothing about loudness.
+        if sums[0] / n > 1e-9 {
+            // A short time after the start, a short time has to do.
+            self.heard = (self.heard + n).min(MEMORY * RATE);
+            let k = n / self.heard;
+            self.loud.iter_mut().zip(sums).for_each(|(x, s)| x.power += (s / n - x.power) * k);
+        }
+        if self.plain.target() == 0.0 && self.plain.value() < 1e-4 {
+            return;
+        }
+        let even = (self.loud[1].power / self.loud[0].power.max(1e-12)).sqrt().clamp(0.02, 4.0);
+        self.even.set(even);
+        if self.plain.value() < 1e-4 {
+            self.even.jump();
+        }
+        // From before the delay, because this limiter adds the same again.
+        let (n, mut a, mut b) = (l.len(), [0.0; BLOCK], [0.0; BLOCK]);
+        for i in 0..n {
+            let g = self.even.next(self.k);
+            (a[i], b[i]) = (self.dry[0].get(n - 1 - i) * g, self.dry[1].get(n - 1 - i) * g);
+        }
+        self.fair.run(&mut a[..n], &mut b[..n], None);
+        for i in 0..n {
+            let m = self.plain.next(self.k);
+            l[i] += (a[i] - l[i]) * m;
+            r[i] += (b[i] - r[i]) * m;
+        }
     }
 
     /// Width and blend. Both change only what differs between the sides, so
@@ -326,6 +410,7 @@ impl Chain {
         }
         self.limiter.run(l, r, None);
         let late = self.limiter.latency() + n - 1;
+        self.compare(l, r, late);
         if self.on.value() == 1.0 && self.on.target() == 1.0 {
             return;
         }
@@ -434,6 +519,35 @@ mod tests {
         // A 100 Hz tone at this level changes by at most 0.02 per sample, even boosted.
         let jump = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(jump < 0.03, "a jump of {jump}");
+    }
+
+    #[test]
+    fn the_comparison_is_equally_loud() {
+        for (name, bands, room) in
+            [("bass", sliders(READY[1].2), true), ("voices", sliders(READY[3].2), true), ("no room", sliders([4.0; 10]), false)]
+        {
+            let s = Speaker { room, ..on(bands) };
+            let mut c = Chain::new(&Plan::new(&s, 0.0));
+            // Pink, as music is, more or less.
+            let mut p = Pole::default();
+            let k = pole_k(300.0, RATE);
+            let x: Vec<f32> = noise(480_000, 0.35).iter().map(|v| p.low(*v, k) * 2.0 + v * 0.12).collect();
+            let (mut l, mut r) = (x.clone(), x.clone());
+            c.run(&mut l[..288_000], &mut r[..288_000]);
+            c.set(&Plan::new(&Speaker { plain: true, ..s.clone() }, 0.0));
+            c.run(&mut l[288_000..], &mut r[288_000..]);
+            let loudness = |y: &[f32]| {
+                let mut m = Loud::new();
+                10.0 * (y.iter().map(|v| m.hear(*v, *v)).sum::<f32>() / y.len() as f32).log10()
+            };
+            let (with, without) = (loudness(&l[96_000..280_000]), loudness(&l[300_000..]));
+            assert!((with - without).abs() < 0.3, "{name}: {with} with and {without} without");
+            // And it is the plain sound, only louder or quieter.
+            let d = c.latency();
+            let g = l[400_000] / x[400_000 - d];
+            assert!(!room || (400_000..401_000).all(|i| (l[i] - x[i - d] * g).abs() < 2e-3), "{name}");
+            assert!(l.iter().all(|v| v.abs() <= 1.0));
+        }
     }
 
     #[test]

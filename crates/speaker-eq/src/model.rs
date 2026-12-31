@@ -99,6 +99,9 @@ pub struct Speaker {
     pub width: f32,
     /// Lets each ear hear some of the other side, as with speakers. 0 to 1.
     pub blend: f32,
+    /// For comparing: the sound without the equaliser, but just as loud as with
+    /// it. Never kept in the file.
+    pub plain: bool,
     /// Which preset this came from, until something is changed.
     pub preset: Option<String>,
 }
@@ -118,6 +121,7 @@ impl Default for Speaker {
             deep: 0.0,
             width: 1.0,
             blend: 0.0,
+            plain: false,
             preset: Some("Flat".into()),
         }
     }
@@ -181,7 +185,9 @@ impl Settings {
         let f = file();
         let part = f.with_extension("part");
         std::fs::create_dir_all(f.parent().unwrap_or(&f))?;
-        std::fs::write(&part, serde_json::to_string_pretty(self)?)?;
+        let mut kept = self.clone();
+        kept.speakers.values_mut().for_each(|s| s.plain = false);
+        std::fs::write(&part, serde_json::to_string_pretty(&kept)?)?;
         std::fs::rename(part, f)
     }
 }

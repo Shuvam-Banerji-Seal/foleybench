@@ -433,7 +433,7 @@ impl App {
                 if shown.is_none() || self.channels() > Some(2) {
                     return;
                 }
-                let q = switch(ui, t, s.on && !self.without, "Equaliser");
+                let q = switch(ui, t, s.on, "Equaliser");
                 if q.clicked() {
                     self.edit(false, |s| s.on ^= true);
                 }
@@ -444,12 +444,13 @@ impl App {
                 });
                 // Held down, it shows what the equaliser does.
                 let q = ui.add_enabled(s.on || self.without, egui::Button::new("Hold to hear without").sense(Sense::click_and_drag()));
+                let q = q.on_hover_text("Without the equaliser, but just as loud. Otherwise the louder one would always seem better.");
                 let down = q.is_pointer_button_down_on();
                 if down != self.without
                     && let Some(node) = shown
                 {
                     self.without = down;
-                    self.put(node, Speaker { on: !down, ..s });
+                    self.put(node, Speaker { plain: down, ..s });
                 }
             });
         });
@@ -1199,7 +1200,7 @@ impl eframe::App for App {
         if self.without
             && let Some(node) = self.node()
         {
-            let s = Speaker { on: true, ..self.speaker() };
+            let s = Speaker { plain: false, ..self.speaker() };
             self.put(node, s);
         }
     }
