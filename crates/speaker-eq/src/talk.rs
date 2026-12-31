@@ -141,6 +141,10 @@ impl Client {
         text.push(b'\n');
         self.to.write_all(&text)
     }
+    /// Gives up waiting for news after this long.
+    pub fn patience(&self, d: Duration) -> std::io::Result<()> {
+        self.to.set_read_timeout(Some(d))
+    }
     /// Everything the service says, until it ends.
     pub fn news(&self) -> std::io::Result<impl Iterator<Item = News> + use<>> {
         let lines = BufReader::new(self.to.try_clone()?).lines();

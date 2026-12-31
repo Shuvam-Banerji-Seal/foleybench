@@ -73,6 +73,10 @@ fn connect() -> Result<(Client, Settings, Vec<Info>), String> {
     };
     let text = |e: std::io::Error| e.to_string();
     c.ask(&Ask::Hello(0)).map_err(text)?;
+    // Without a session manager, nobody ever says which speaker is in use.
+    let wait = std::time::Duration::from_secs(2);
+    c.patience(wait).map_err(text)?;
+    let begun = std::time::Instant::now();
     let (mut settings, mut list): (_, Vec<Info>) = (None, vec![]);
     for n in c.news().map_err(text)? {
         match n {
@@ -81,7 +85,7 @@ fn connect() -> Result<(Client, Settings, Vec<Info>), String> {
             News::Levels { .. } => {}
         }
         // The system tells which speaker is in use a moment after the start.
-        if settings.is_some() && list.iter().any(|s| s.current) {
+        if settings.is_some() && (list.iter().any(|s| s.current) || begun.elapsed() > wait) {
             break;
         }
     }

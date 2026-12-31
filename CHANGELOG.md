@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 (2026-12-31)
+
+- Speaker EQ: commands no longer wait forever when the system names no speaker in use.
+- `speaker-eq measure --save FILE` writes down what was heard.
+
 ## 0.4.0 (2026-12-31)
 
 Speaker EQ:
