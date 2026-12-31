@@ -25,6 +25,12 @@ thiserror = "2.0"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Line numbers are enough to find a crash. Everything else makes the build
+# folder grow by gigabytes with every change.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
 # Audio and drawing are far too slow without optimisation, so optimise the
 # dependencies and the audio crates in debug builds too.
 [profile.dev.package."*"]
