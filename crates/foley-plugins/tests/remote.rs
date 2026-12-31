@@ -26,7 +26,7 @@ fn feed(fx: &mut dyn Fx, x: &[f32], pause: bool) -> Vec<f32> {
         fx.run(a, b, None);
         if pause && i % 16 == 15 {
             // As a sound card would: 1024 samples, then a pause.
-            std::thread::sleep(Duration::from_millis(3));
+            std::thread::sleep(Duration::from_millis(8));
         }
     }
     l

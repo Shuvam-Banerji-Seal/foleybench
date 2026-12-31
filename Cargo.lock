@@ -3999,6 +3999,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "speaker-eq"
+version = "0.2.1"
+dependencies = [
+ "assert_no_alloc",
+ "eframe",
+ "egui",
+ "egui-phosphor",
+ "egui_kittest",
+ "foley-dsp",
+ "foleybench",
+ "pipewire",
+ "rfd",
+ "rtrb",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
