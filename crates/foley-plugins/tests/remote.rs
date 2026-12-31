@@ -94,7 +94,17 @@ fn a_crash_lets_the_sound_pass() {
     let y = play(&mut slot, &x);
     let d = slot.latency();
     assert!((30_000..x.len()).all(|i| (y[i] - x[i - d]).abs() < 1e-6), "the sound did not go on");
-    assert_eq!(foley_plugins::crashed(), vec!["Fake"]);
+    // The system may write a crash dump first, so the end is seen a bit later.
+    let mut gone = vec![];
+    for _ in 0..100 {
+        play(&mut slot, &x[..4096]);
+        gone = foley_plugins::crashed();
+        if !gone.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(gone, vec!["Fake"]);
 }
 
 #[test]

@@ -2,13 +2,32 @@
 
 # Foleybench
 
-Put sound to motion graphics, on Linux. Load your video, drop sounds on the hits, fade and balance them, and put the mix back into the video. Free, and written in Rust.
+Two sound apps for Linux, free and written in Rust:
+
+- **[Speaker EQ](#speaker-eq)**: an equaliser for everything your speakers play.
+- **[Foleybench](#foleybench-1)**: an editor that puts sound to motion graphics.
+
+## Speaker EQ
+
+![The Speaker EQ window: speakers on top, presets on the left, a curve with points to drag, sliders, and level meters](docs/images/speaker-eq.webp)
+
+- **Each speaker has its own settings.** Laptop, soundbar and headphones each keep theirs, and they apply by themselves when you switch.
+- **Sliders and a curve.** Ten sliders to start with, or up to 20 points to drag, with the sound you hear drawn behind them.
+- **Clean.** Boosts make room for themselves, and a limiter catches the rest.
+- **Out of the way.** Works with every program. Volume keys and your choice of speaker stay as they are, and it keeps going when the window is closed.
+- Night mode, balance, mono, your own presets, files from AutoEq and Equalizer APO, and commands for shortcuts.
+
+It needs PipeWire and WirePlumber 0.5 or later. [How to use it](docs/SPEAKER-EQ.md) · [Download](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest)
+
+## Foleybench
+
+Put sound to motion graphics. Load your video, drop sounds on the hits, fade and balance them, and put the mix back into the video.
 
 **[Website, with a film to try it on](https://shuvam-banerji-seal.github.io/foleybench/)** · [Guide](docs/GUIDE.md) · [Download](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest)
 
 ![The Foleybench window: video on top, tracks with clips below, sounds on the left and details on the right](docs/images/main.webp)
 
-## What it does
+### What it does
 
 - **Edits like a video editor.** Trim, ripple, roll, slip, slide, stretch, razor. Overlapping clips crossfade by themselves. Volume lines, fades you can bend, automation for every knob, unlimited undo.
 - **Keeps picture and sound together.** The preview follows what you *hear*, not what the computer sends. One click measures how late your speaker really is, Bluetooth included.
@@ -25,11 +44,15 @@ It works offline, has no account and collects nothing.
 
 You need a graphics driver with Vulkan or OpenGL, and PipeWire or ALSA. Install `ffmpeg` too: it is used for video and for most export formats.
 
+Both apps are separate downloads. For Speaker EQ, use `speaker-eq` in place of `foleybench` below.
+
 **Debian, Ubuntu 24.04 or later:** download the `.deb` from the [latest release](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest), then
 
 ```sh
 sudo apt install ./foleybench_*_amd64.deb
 ```
+
+Speaker EQ needs Debian 13 or Ubuntu 24.10, because older ones have an older WirePlumber.
 
 **Arch, Fedora and others:** download the `.tar.gz`, then
 
@@ -70,10 +93,11 @@ foleybench measure *.wav
 
 ## How far along it is
 
-This is version 0.2. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
+This is version 0.3. It is tested on every change: editing with random sequences of edits, effects against theory, playback against export sample by sample, and the interface with simulated clicks. What has **not** been tried yet:
 
 - The exports for After Effects, Blender, REAPER, Shotcut and Kdenlive have not been opened in those programs. The After Effects script ran in a stand-in, FCPXML passes Apple's definition, and OpenTimelineIO was read with the official library. [Reports are welcome](https://github.com/Shuvam-Banerji-Seal/foleybench/issues).
 - It was developed on Arch Linux with Hyprland. Other desktops should work, but have not been tested.
+- Speaker EQ was compared with its own curve on the running system, and tried with laptop speakers and a Bluetooth soundbar. Headphones, USB devices and surround systems have not been tried.
 - CLAP effects work, but their own windows are not shown; you get a control for every setting. The LSP and Dragonfly plugins load, and a mix through the LSP equaliser was compared sample by sample. Others have not been tried. What a plugin keeps outside its settings, such as a loaded file, is not saved. LV2 and VST3 are not there.
 
 See the [plan](docs/PLAN.md) and the [feature list](docs/FEATURES.md).

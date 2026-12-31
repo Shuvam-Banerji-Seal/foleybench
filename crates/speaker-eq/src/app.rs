@@ -74,6 +74,9 @@ impl App {
     /// `alone` neither looks for the background part nor starts it. For tests.
     pub fn new(ctx: &egui::Context, alone: bool) -> Self {
         ctx.set_fonts(theme::fonts());
+        let note = (!alone && start::too_old()).then(|| {
+            ("This needs WirePlumber 0.5 or later. Yours is older, so the equaliser will not be heard.".to_string(), Instant::now())
+        });
         App {
             client: None,
             news: channel(),
@@ -90,7 +93,7 @@ impl App {
             before: None,
             without: false,
             name: String::new(),
-            note: None,
+            note,
             starts: !alone && start::enabled(),
             theme: None,
         }
@@ -319,6 +322,8 @@ impl App {
             let rank = |i: &Info| match self.settings.speakers.get(&i.node) {
                 _ if i.current => 0,
                 Some(s) if s.on || s.bands != Speaker::default().bands => 1,
+                // Outputs of monitors, which often have nothing to play with.
+                _ if ["hdmi", "pro-output", "aloop"].iter().any(|x| i.node.contains(x)) => 3,
                 _ => 2,
             };
             list.sort_by_key(rank);
@@ -500,9 +505,10 @@ impl App {
 
     fn middle(&mut self, ui: &mut Ui, t: &Theme) {
         let h = ui.available_height();
-        self.graph(ui, t, (h - 268.0).max(150.0));
+        let faders = (h * 0.26).clamp(136.0, 260.0);
+        self.graph(ui, t, (h - faders - 132.0).max(150.0));
         ui.add_space(8.0);
-        self.faders(ui, t, 136.0);
+        self.faders(ui, t, faders);
         ui.add_space(6.0);
         self.detail(ui, t);
         ui.add_space(8.0);
@@ -633,7 +639,7 @@ impl App {
         order.sort_by(|a, b| s.bands[*a].hz.total_cmp(&s.bands[*b].hz));
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         let on = s.on && !self.without;
-        let w = (r.width() / order.len().max(1) as f32).min(72.0);
+        let w = (r.width() / order.len().max(1) as f32).min(130.0);
         let left = r.left() + (r.width() - w * order.len() as f32) * 0.5;
         for (n, i) in order.into_iter().enumerate() {
             let b = s.bands[i];

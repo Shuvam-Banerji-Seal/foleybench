@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Speaker EQ
+GenericName=Audio Equaliser
+Comment=An equaliser for everything your speakers play
+Exec=speaker-eq
+Icon=speaker-eq
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=equalizer;equaliser;eq;bass;treble;sound;speaker;headphones;pipewire;
+StartupWMClass=speaker-eq

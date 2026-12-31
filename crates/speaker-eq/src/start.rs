@@ -20,6 +20,13 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
+/// Whether the system is too old to put a filter in front of a speaker.
+pub fn too_old() -> bool {
+    let out = Command::new("wireplumber").arg("--version").output();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    text.contains("libwireplumber 0.4") || text.contains("libwireplumber 0.3")
+}
+
 pub fn enabled() -> bool {
     unit().exists() && systemctl(&["is-enabled", "--quiet", UNIT]).is_ok()
 }
