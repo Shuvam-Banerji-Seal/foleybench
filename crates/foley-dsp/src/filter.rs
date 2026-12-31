@@ -79,6 +79,11 @@ pub struct Svf {
 }
 
 impl Svf {
+    /// Fills it with nonsense, to test what happens then.
+    #[doc(hidden)]
+    pub fn break_it(&mut self) {
+        self.s1 = f32::NAN;
+    }
     #[inline]
     pub fn next(&mut self, c: &Coef, x: f32) -> f32 {
         let v3 = x - self.s2;

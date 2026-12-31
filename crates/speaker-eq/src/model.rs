@@ -140,6 +140,25 @@ pub fn curve(bands: &[Band], hz: f32) -> f32 {
 }
 
 impl Speaker {
+    /// The same settings with everything in its proper range. A file can be
+    /// damaged or edited by hand, and nothing in it may reach a speaker as
+    /// noise.
+    pub fn sane(&self) -> Speaker {
+        let fit = |v: f32, low: f32, high: f32, rest: f32| if v.is_finite() { v.clamp(low, high) } else { rest };
+        let whole = |b: &&Band| b.hz.is_finite() && b.hz > 0.0 && b.db.is_finite() && b.q.is_finite() && b.q > 0.0;
+        let band = |b: &Band| Band { hz: b.hz.clamp(10.0, 22_000.0), db: b.db.clamp(-30.0, 30.0), q: b.q.clamp(0.1, 30.0), ..*b };
+        Speaker {
+            bands: self.bands.iter().filter(whole).take(MOST).map(band).collect(),
+            level: fit(self.level, -40.0, 24.0, 0.0),
+            balance: fit(self.balance, -1.0, 1.0, 0.0),
+            loudness: fit(self.loudness, 0.0, 1.0, 0.0),
+            deep: fit(self.deep, 0.0, 1.0, 0.0),
+            width: fit(self.width, 0.0, 2.0, 1.0),
+            blend: fit(self.blend, 0.0, 1.0, 0.0),
+            ..self.clone()
+        }
+    }
+
     /// What ears miss at low volume: a lift of the lows, and a small one of the
     /// highs. `volume` is that of the speaker, in decibels.
     ///
@@ -182,11 +201,13 @@ impl Settings {
     pub fn load() -> Self {
         let f = file();
         let Ok(text) = std::fs::read_to_string(&f) else { return Self::default() };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
+        let mut all: Self = serde_json::from_str(&text).unwrap_or_else(|e| {
             eprintln!("speaker-eq: the settings could not be read ({e}). They are kept as settings.json.broken.");
             let _ = std::fs::rename(&f, f.with_extension("json.broken"));
             Self::default()
-        })
+        });
+        all.speakers.values_mut().for_each(|s| *s = s.sane());
+        all
     }
     pub fn save(&self) -> std::io::Result<()> {
         let f = file();

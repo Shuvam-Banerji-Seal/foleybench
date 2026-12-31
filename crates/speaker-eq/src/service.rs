@@ -330,13 +330,24 @@ fn volume(pod: &Pod) -> Option<f32> {
 
 /// Runs until somebody asks it to stop, or the sound system goes away.
 pub fn run() -> Result<(), Failure> {
+    pw::init();
+    let main = pw::main_loop::MainLoopRc::new(None)?;
+    let inbox: Rc<RefCell<Vec<Ask>>> = Rc::default();
+    // Shutting down or logging out must not lose the last change. This comes
+    // before anything that starts a thread, because threads begun earlier would
+    // get the signal instead and end everything.
+    let leave = Rc::new(Cell::new(false));
+    let _signals = [pw::loop_::Signal::TERM, pw::loop_::Signal::INT].map(|s| {
+        let (leave, inbox) = (leave.clone(), inbox.clone());
+        main.loop_().add_signal_local(s, move || {
+            leave.set(true);
+            inbox.borrow_mut().push(Ask::Quit);
+        })
+    });
     let (wake, asks) = pw::channel::channel::<Ask>();
     let server = Server::start(move |a| {
         let _ = wake.send(a);
     })?;
-    pw::init();
-    let main = pw::main_loop::MainLoopRc::new(None)?;
-    let inbox: Rc<RefCell<Vec<Ask>>> = Rc::default();
     let _inbox = asks.attach(main.loop_(), {
         let inbox = inbox.clone();
         move |a| inbox.borrow_mut().push(a)
@@ -355,6 +366,9 @@ pub fn run() -> Result<(), Failure> {
         tries = if began.elapsed() > Duration::from_secs(10) { 0 } else { tries + 1 };
         if tries > 60 {
             return Err("The sound system does not answer. Is PipeWire running?".into());
+        }
+        if leave.get() {
+            break;
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -544,6 +558,7 @@ fn connected(
                     continue;
                 }
                 Ask::Speaker(from, node, s) => {
+                    let s = s.sane();
                     // Settings of what is not plugged in right now are only kept.
                     let place = world.sinks.borrow().iter().find(|s| s.key() == node).map(|s| (s.node.clone(), s.volume));
                     if let Some((output, volume)) = place

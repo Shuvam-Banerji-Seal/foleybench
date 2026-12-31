@@ -29,6 +29,8 @@ pub struct Plan {
 impl Plan {
     /// `volume` is that of the speaker, in decibels.
     pub fn new(s: &Speaker, volume: f32) -> Self {
+        let s = &s.sane();
+        let volume = if volume.is_finite() { volume } else { 0.0 };
         let mut bands = [None; ALL];
         for (to, from) in bands.iter_mut().zip(&s.bands) {
             *to = Some(*from).filter(|b| b.on);
@@ -378,7 +380,29 @@ impl Chain {
     }
 
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
-        l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).for_each(|(l, r)| self.block(l, r));
+        for (l, r) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)) {
+            self.block(l, r);
+            // The last resort. It should never be needed, but behind this come
+            // speakers and ears.
+            if l.iter().chain(&*r).any(|v| !v.is_finite()) {
+                l.fill(0.0);
+                r.fill(0.0);
+                self.forget();
+            }
+        }
+    }
+
+    /// Clears everything that remembers past sound.
+    fn forget(&mut self) {
+        self.points.iter_mut().for_each(|p| p.past = [Svf::default(); 2]);
+        [&mut self.comp, &mut self.limiter, &mut self.fair].into_iter().for_each(|f| f.reset());
+        self.dry.iter_mut().for_each(|d| d.clear());
+        self.deep = Deep::new();
+        self.near = Pole::default();
+        self.far = [0.0; HEAD];
+        self.same = Same::new();
+        self.loud = [Loud::new(), Loud::new()];
+        self.heard = 0.0;
     }
 
     /// Keeps an ear on how loud both versions are, and puts the plain one in
@@ -601,6 +625,71 @@ mod tests {
         // A 100 Hz tone at this level changes by at most 0.02 per sample, even boosted.
         let jump = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(jump < 0.03, "a jump of {jump}");
+    }
+
+    /// Whatever is in the settings, even from a damaged file, must never reach
+    /// a speaker as noise, silence for good, or more than full level.
+    #[test]
+    fn no_settings_can_do_harm() {
+        let mut rng = foley_dsp::Rng::new(77);
+        let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0, 1e-30, 1e30, -1e30, 24_000.0, 1e9];
+        let mut any = |low: f32, high: f32, wild: bool| {
+            let v = rng.both() * 0.5 + 0.5;
+            if wild && rng.both() > 0.6 { odd[((rng.both() * 0.5 + 0.5) * 9.99) as usize % 10] } else { low + (high - low) * v }
+        };
+        for round in 0..300 {
+            let wild = round % 2 == 1;
+            let bands = (0..(any(0.0, 24.0, false) as usize))
+                .map(|_| Band {
+                    on: any(0.0, 1.0, false) > 0.1,
+                    shape: Shape::ALL[any(0.0, 5.99, false) as usize].0,
+                    hz: any(20.0, 20_000.0, wild),
+                    db: any(-18.0, 18.0, wild),
+                    q: any(0.2, 12.0, wild),
+                })
+                .collect();
+            let s = Speaker {
+                on: true,
+                bands,
+                level: any(-18.0, 12.0, wild),
+                room: any(0.0, 1.0, false) > 0.5,
+                balance: any(-1.0, 1.0, wild),
+                mono: any(0.0, 1.0, false) > 0.8,
+                night: any(0.0, 1.0, false) > 0.7,
+                same: any(0.0, 1.0, false) > 0.7,
+                loudness: any(0.0, 1.0, wild),
+                deep: any(0.0, 1.0, wild),
+                width: any(0.0, 2.0, wild),
+                blend: any(0.0, 1.0, wild),
+                plain: any(0.0, 1.0, false) > 0.8,
+                ..Speaker::default()
+            };
+            let volume = any(-60.0, 6.0, wild);
+            let mut c = Chain::new(&Plan::new(&s, volume));
+            let (mut l, mut r) = (noise(4096, 1.0), noise(4096, 0.7));
+            c.run(&mut l, &mut r);
+            let bad = l.iter().chain(&r).find(|v| !v.is_finite() || v.abs() > 1.0);
+            assert!(bad.is_none(), "round {round}: {bad:?} from {s:?} at {volume}");
+            // Back to normal settings, it has to work as if nothing had been.
+            c.set(&Plan::new(&on(vec![]), 0.0));
+            let (mut l, mut r) = (noise(48_000, 0.1), noise(48_000, 0.1));
+            c.run(&mut l, &mut r);
+            let level = db(rms(&l[40_000..]) / rms(&noise(48_000, 0.1)[40_000..]));
+            assert!(level.abs() < 0.5, "round {round}: {level} dB off after {s:?} at {volume}");
+        }
+    }
+
+    /// The safety net itself, which no settings should ever reach.
+    #[test]
+    fn a_broken_filter_is_cleared_without_a_sound() {
+        let mut c = Chain::new(&Plan::new(&on(sliders(READY[1].2)), 0.0));
+        let (mut l, mut r) = (noise(4096, 0.2), noise(4096, 0.2));
+        assert_no_alloc::assert_no_alloc(|| c.run(&mut l, &mut r));
+        c.points[3].past[0].break_it();
+        let (mut l, mut r) = (noise(48_000, 0.2), noise(48_000, 0.2));
+        assert_no_alloc::assert_no_alloc(|| c.run(&mut l, &mut r));
+        assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() <= 1.0));
+        assert!(rms(&l[24_000..]) > 0.02, "it does not play again");
     }
 
     #[test]

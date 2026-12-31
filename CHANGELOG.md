@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 (2026-12-31)
+
+Speaker EQ:
+
+- A damaged or hand-edited settings file can no longer send broken sound to a speaker. Tested with thousands of random settings, sensible and absurd.
+- A change made right before shutting down or logging out is kept.
+
 ## 0.5.1 (2026-12-31)
 
 Speaker EQ:
