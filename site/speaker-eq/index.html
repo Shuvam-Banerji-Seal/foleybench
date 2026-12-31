@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speaker EQ, an equaliser for everything your speakers play</title>
+<meta name="description" content="A free equaliser for Linux. It shapes everything your computer plays, with its own settings for every speaker, and can measure how a speaker sounds. Try it here with music.">
+<meta name="theme-color" content="#d3d9db">
+<meta property="og:title" content="Speaker EQ">
+<meta property="og:description" content="A free equaliser for everything your speakers play, for Linux. Try it in the browser.">
+<meta property="og:image" content="https://shuvam-banerji-seal.github.io/foleybench/speaker-eq/app.webp">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header>
+  <nav aria-label="Main">
+    <a class="brand" href="#"><img src="icon.svg" alt="" width="30" height="30">Speaker EQ</a>
+    <ul>
+      <li><a href="https://github.com/Shuvam-Banerji-Seal/foleybench/blob/main/docs/SPEAKER-EQ.md">Guide</a></li>
+      <li><a href="https://github.com/Shuvam-Banerji-Seal/foleybench">Source code</a></li>
+      <li><a href="#install">Install</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="intro">
+    <h1>Tune your speakers like a radio</h1>
+    <div>
+      <p>Speaker EQ is a free equaliser for Linux. It shapes everything your computer plays, and every speaker keeps its own tuning.</p>
+      <p><a class="button" href="#install">Get Speaker EQ</a></p>
+    </div>
+  </section>
+
+  <section class="set" aria-label="Try it with music">
+    <div class="glass"><canvas id="dial" aria-hidden="true"></canvas></div>
+    <div class="faders" id="faders" role="group" aria-label="Ten sliders, from low to high"></div>
+    <div class="panel">
+      <button id="play" class="power" type="button" aria-pressed="false"><span aria-hidden="true"></span><b>Play music</b></button>
+      <div class="keys" id="keys" role="group" aria-label="Presets"></div>
+      <button id="without" class="hold" type="button">Hold to hear without</button>
+      <div class="low">
+        <label for="volume">Volume</label>
+        <input type="range" id="volume" min="-40" max="0" step="1" value="-12">
+        <label class="tick"><input type="checkbox" id="fuller"> Fuller when quiet</label>
+      </div>
+    </div>
+    <p class="note">Drag the line on the dial, or a slider. This demo runs in your browser and only changes this music. The app does it for everything you play.</p>
+  </section>
+
+  <section class="measure">
+    <h2>It hears what your speaker does to the sound</h2>
+    <p class="lead">No speaker plays every pitch equally loud, and the room adds to it. Speaker EQ plays a rising tone, listens with a microphone where you sit, and suggests a curve that evens it out.</p>
+    <figure>
+      <svg viewBox="0 0 1000 340" role="img" aria-label="Level of a soundbar at every pitch from 125 Hz to 18 kHz. Without a curve it swings between 10 decibels too loud and 9 too quiet. With the suggested curve it stays much closer to even.">
+        <g class="grid"><path d="M0 150H1000M0 21.4H1000M0 278.6H1000"/><path d="M94.3 0V300M278 0V300M417 0V300M556 0V300M739.8 0V300M878.8 0V300"/></g>
+        <g class="marks"><text x="94.3" y="328">200</text><text x="278" y="328">500</text><text x="417" y="328">1k</text><text x="556" y="328">2k</text><text x="739.8" y="328">5k</text><text x="878.8" y="328">10k</text><text x="4" y="15" class="left">+12 dB</text><text x="4" y="144" class="left">even</text><text x="4" y="294" class="left">−12 dB</text></g>
+        <path class="before" d="M3.3 178.1 L15.0 157.8 L26.6 134.5 L38.2 109.7 L49.8 87.6 L61.3 79.4 L72.9 79.1 L84.5 90.5 L96.1 104.5 L107.6 115.6 L119.2 134.6 L130.8 156.1 L142.4 164.4 L154.0 160.3 L165.6 161.5 L177.2 163.5 L188.8 155.7 L200.3 152.5 L211.9 165.4 L223.5 175.2 L235.1 181.3 L246.6 189.7 L258.3 193.9 L269.8 191.3 L281.4 194.5 L293.0 196.4 L304.6 199.5 L316.2 203.0 L327.7 204.1 L339.3 204.1 L350.9 207.4 L362.5 213.6 L374.1 219.1 L385.7 223.4 L397.3 220.2 L408.8 217.4 L420.4 226.6 L432.0 237.0 L443.6 243.2 L455.2 242.9 L466.8 238.8 L478.3 218.5 L489.9 197.5 L501.5 181.7 L513.1 176.0 L524.7 169.4 L536.3 159.7 L547.8 148.6 L559.4 134.6 L571.0 117.1 L582.6 101.0 L594.2 94.5 L605.8 92.9 L617.4 91.5 L628.9 94.2 L640.5 101.4 L652.1 108.0 L663.7 111.2 L675.3 115.1 L686.9 119.5 L698.4 123.7 L710.0 132.2 L721.6 147.5 L733.2 165.1 L744.8 177.9 L756.4 185.1 L767.9 182.4 L779.5 174.4 L791.1 162.9 L802.7 151.6 L814.3 143.5 L825.9 134.2 L837.5 123.2 L849.0 110.6 L860.6 94.4 L872.2 70.4 L883.8 49.9 L895.4 37.9 L907.0 37.9 L918.5 45.8 L930.1 61.9 L941.7 84.2 L953.3 105.9 L964.9 123.6 L976.5 145.6 L988.0 172.3 L999.6 200.7"/>
+        <path class="after" d="M3.3 187.5 L15.0 166.0 L26.6 140.8 L38.2 116.5 L49.8 96.8 L61.3 90.4 L72.9 91.6 L84.5 103.7 L96.1 118.6 L107.6 129.7 L119.2 148.1 L130.8 168.1 L142.4 173.8 L154.0 168.2 L165.6 167.5 L177.2 164.2 L188.8 151.3 L200.3 144.0 L211.9 150.4 L223.5 150.8 L235.1 151.2 L246.6 156.1 L258.3 157.9 L269.8 153.9 L281.4 155.6 L293.0 156.8 L304.6 158.1 L316.2 159.3 L327.7 159.3 L339.3 161.7 L350.9 165.5 L362.5 171.1 L374.1 175.3 L385.7 177.5 L397.3 173.9 L408.8 171.7 L420.4 181.2 L432.0 192.8 L443.6 202.3 L455.2 203.5 L466.8 201.2 L478.3 185.5 L489.9 169.2 L501.5 158.2 L513.1 159.7 L524.7 162.4 L536.3 163.5 L547.8 164.3 L559.4 161.3 L571.0 153.9 L582.6 145.6 L594.2 143.9 L605.8 146.0 L617.4 146.8 L628.9 149.1 L640.5 154.3 L652.1 157.6 L663.7 156.0 L675.3 154.5 L686.9 153.1 L698.4 151.2 L710.0 152.6 L721.6 160.9 L733.2 170.6 L744.8 177.2 L756.4 180.8 L767.9 177.7 L779.5 170.8 L791.1 163.3 L802.7 156.4 L814.3 151.7 L825.9 146.2 L837.5 138.7 L849.0 129.5 L860.6 117.4 L872.2 97.1 L883.8 78.6 L895.4 67.6 L907.0 65.8 L918.5 69.6 L930.1 80.5 L941.7 96.9 L953.3 113.1 L964.9 126.6 L976.5 145.3 L988.0 169.6 L999.6 195.5"/>
+      </svg>
+      <figcaption><span class="key before">as it was, uneven by 4.6 dB</span> <span class="key after">with the suggested curve, 2.6 dB</span> <span>A Bluetooth soundbar, heard by the microphone of a laptop that stayed where it was, three tones each time. A built-in microphone is not exact, so take the result as a starting point for your ears.</span></figcaption>
+    </figure>
+  </section>
+
+  <section class="pair">
+    <div>
+      <h2>Quiet music keeps its bass</h2>
+      <p>Ears lose low notes first when the volume goes down. Speaker EQ gives them back by the amount an international standard on hearing describes, and it follows your volume keys by itself.</p>
+      <p><a href="#main">Try it on the dial</a>: turn the volume down, then switch on “Fuller when quiet”.</p>
+    </div>
+    <div>
+      <h2>Small speakers can suggest deep notes</h2>
+      <p>A laptop cannot move enough air for a bass guitar. But if it plays the right overtones, you hear the deep note anyway. One slider adds them.</p>
+      <p>With headphones, another one lets each ear hear some of the other side, as it would with speakers.</p>
+    </div>
+  </section>
+
+  <section class="app">
+    <h2>Laptop, soundbar, headphones: each keeps its own</h2>
+    <img src="app.webp" width="1880" height="1400" loading="lazy" alt="The Speaker EQ window. Speakers are on top, presets on the left. In the middle is a curve with points to drag, ten sliders below it, and level meters on the right.">
+    <dl>
+      <div><dt>Works with every program</dt><dd>Browser, player, games, calls. Nothing to set up in any of them.</dd></div>
+      <div><dt>Your system stays as it is</dt><dd>Volume keys and the choice of speaker work as before. If the equaliser ever stops, sound goes straight to the speaker.</dd></div>
+      <div><dt>Loud stays clean</dt><dd>A boost turns everything else down to make room, and a limiter catches what is left.</dd></div>
+      <div><dt>Knows your headphones</dt><dd>Opens the settings that <a href="https://autoeq.app">AutoEq</a> has for thousands of models.</dd></div>
+      <div><dt>Light</dt><dd>About 1 % of a processor core and 15 MB of memory on the laptop it was made on. It keeps going when the window is closed.</dd></div>
+      <div><dt>On a key</dt><dd><code>speaker-eq toggle</code> and <code>speaker-eq preset "Clear voices"</code> for the shortcuts of your desktop.</dd></div>
+    </dl>
+  </section>
+
+  <section class="install" id="install">
+    <h2>Install</h2>
+    <p class="lead">You need PipeWire with WirePlumber 0.5 or later, which current versions of Arch, Fedora, Debian and Ubuntu have. Ubuntu 24.04 is too old.</p>
+    <div class="ways">
+      <div>
+        <h3>Debian 13, Ubuntu 24.10 or later</h3>
+        <p>Download the <code>speaker-eq</code> <code>.deb</code> file from the <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest">latest release</a>, then:</p>
+        <pre tabindex="0">sudo apt install ./speaker-eq_*_amd64.deb</pre>
+      </div>
+      <div>
+        <h3>Arch, Fedora and others</h3>
+        <p>Download the <code>speaker-eq</code> <code>.tar.gz</code> file from the <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest">latest release</a>, then:</p>
+        <pre tabindex="0">tar xf speaker-eq-*-linux.tar.gz
+cd speaker-eq-*/ &amp;&amp; ./install.sh</pre>
+      </div>
+      <div>
+        <h3>From source</h3>
+        <p>Needs Rust 1.95, Clang, and the headers of ALSA and PipeWire.</p>
+        <pre tabindex="0">git clone https://github.com/Shuvam-Banerji-Seal/foleybench
+cd foleybench
+cargo build --release -p speaker-eq
+./install.sh speaker-eq</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Speaker EQ is free software under the <a href="https://github.com/Shuvam-Banerji-Seal/foleybench/blob/main/LICENSE">MIT licence</a>, by <a href="https://github.com/Shuvam-Banerji-Seal">Shuvam Banerji Seal</a>. It has no account and sends nothing anywhere.</p>
+  <p>It comes from the same place as <a href="../">Foleybench</a>, an editor that puts sound to motion graphics.</p>
+</footer>
+<script src="script.js"></script>
+</body>
+</html>

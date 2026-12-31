@@ -19,6 +19,7 @@ Speaker EQ: an equaliser for everything your speakers play
       --check                      only listen, with the equaliser as it is
       --level 0..1                 play more quietly
       --mic FILE                   calibration of a measuring microphone
+      --save FILE                  write down what was heard, as CSV
   speaker-eq status                what is on, and which presets there are
   speaker-eq autostart on | off    start it at every login, or not
   speaker-eq stop                  stop the background part
@@ -88,7 +89,7 @@ fn connect() -> Result<(Client, Settings, Vec<Info>), String> {
 }
 
 fn measure(args: &[&str]) -> Result<(), String> {
-    let (mut level, mut check, mut mic) = (1.0f32, false, None);
+    let (mut level, mut check, mut mic, mut save) = (1.0f32, false, None, None);
     let mut a = args.iter();
     while let Some(x) = a.next() {
         match *x {
@@ -102,6 +103,7 @@ fn measure(args: &[&str]) -> Result<(), String> {
                 let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
                 mic = Some(measure::calibration(&text).ok_or(format!("{f} has no lines with a pitch and a level"))?);
             }
+            "--save" => save = Some(*a.next().ok_or("--save needs a file")?),
             x => return Err(format!("{x} is not known. See speaker-eq --help")),
         }
     }
@@ -131,6 +133,11 @@ fn measure(args: &[&str]) -> Result<(), String> {
     let mut heard = heard?;
     if let Some(m) = mic {
         heard.correct(&m);
+    }
+    if let Some(f) = save {
+        let row = |i: usize| format!("{:.1},{:.2},{}\n", measure::pitch(i), heard.db[i], heard.clear[i] as u8);
+        let rows: String = (0..measure::POINTS).map(row).collect();
+        std::fs::write(f, format!("hz,db,clear\n{rows}")).map_err(|e| format!("{f}: {e}"))?;
     }
     let (low, high) = heard.range();
     println!("It plays from about {low:.0} to {high:.0} Hz.");

@@ -1,0 +1,110 @@
+/* A receiver from the seventies: brushed metal, and a lit glass dial. */
+@font-face { font-family: Archivo; src: url(archivo.woff2) format("woff2"); font-weight: 400 800; font-stretch: 100% 125%; font-display: swap; }
+:root {
+  --metal: #d3d9db; --metal-high: #e8ecec; --metal-low: #adb6ba;
+  --ink: #14212b; --soft: #43525c;
+  --glass: #041d31; --lit: #0c4c76; --scale: #cbeaff; --needle: #ff6a45;
+  --edge: clamp(1.1rem, 4.5vw, 4.5rem);
+}
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { background: var(--metal); color: var(--ink); font: 400 1.06rem/1.55 Archivo, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid #0a5b92; outline-offset: 3px; border-radius: 3px; }
+img, canvas, svg { display: block; max-width: 100%; }
+.skip { position: absolute; left: -99rem; }
+.skip:focus { left: 1rem; top: 1rem; background: var(--ink); color: #fff; padding: .6rem 1rem; z-index: 9; }
+
+nav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem 2rem; padding: 1.1rem var(--edge); }
+nav ul { display: flex; gap: 1.6rem; list-style: none; padding: 0; }
+.brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; font-stretch: 125%; text-decoration: none; }
+
+h1, h2 { font-stretch: 125%; font-weight: 700; letter-spacing: -.02em; line-height: 1.04; text-wrap: balance; }
+h1 { font-size: clamp(2.3rem, 5.6vw, 4.9rem); }
+h2 { font-size: clamp(1.55rem, 3vw, 2.5rem); line-height: 1.1; }
+h3 { font-size: 1.06rem; font-weight: 700; }
+.lead { max-width: 62ch; margin-top: 1rem; }
+
+.intro { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(16rem, 1fr); gap: 1.4rem clamp(2rem, 5vw, 5rem); align-items: end; padding: clamp(1.2rem, 3.4vw, 3rem) var(--edge) clamp(1.4rem, 3vw, 2.4rem); }
+.intro > div { display: grid; gap: 1.1rem; }
+.button { display: inline-block; background: var(--ink); color: #fff; padding: .72rem 1.25rem; border-radius: 4px; font-weight: 600; text-decoration: none; }
+.button:hover { background: #0a5b92; }
+
+/* The dial runs from edge to edge, like the front of the set. */
+.set { padding: 0 var(--edge) 1.2rem; }
+.glass { border-radius: 10px; background: linear-gradient(#083a5c, var(--glass) 70%); box-shadow: inset 0 3px 14px #000a, 0 1px 0 #fff9, 0 0 0 3px #7f8a8f; overflow: hidden; touch-action: pan-y; cursor: ns-resize; }
+#dial { width: 100%; height: clamp(230px, 34vw, 410px); }
+.faders { display: grid; grid-template-columns: repeat(10, 1fr); padding: .9rem calc(var(--right, 0px)) 0 calc(var(--left, 0px)); }
+.fader { display: grid; justify-items: center; gap: .35rem; font-size: .84rem; font-variant-numeric: tabular-nums; }
+.fader output { color: var(--soft); }
+.fader b { font-weight: 600; }
+.fader input { writing-mode: vertical-lr; direction: rtl; width: 28px; height: clamp(92px, 11vw, 130px); }
+
+input[type=range] { appearance: none; background: none; cursor: grab; }
+input[type=range]:active { cursor: grabbing; }
+input[type=range]::-webkit-slider-runnable-track { background: #0d1a22; border-radius: 3px; box-shadow: 0 1px 0 #fffa; }
+input[type=range]::-moz-range-track { background: #0d1a22; border-radius: 3px; box-shadow: 0 1px 0 #fffa; }
+.fader input::-webkit-slider-runnable-track { width: 6px; height: 100%; }
+.fader input::-moz-range-track { width: 6px; }
+.fader input::-webkit-slider-thumb { appearance: none; width: 28px; height: 14px; margin-left: -11px; border-radius: 3px; background: linear-gradient(#fbfcfc, #c3cbce 46%, #46545d 47%, #46545d 55%, #d7dddf 56%, #a9b3b7); box-shadow: 0 2px 4px #0007; }
+.fader input::-moz-range-thumb { width: 28px; height: 14px; border: 0; border-radius: 3px; background: linear-gradient(#fbfcfc, #c3cbce 46%, #46545d 47%, #46545d 55%, #d7dddf 56%, #a9b3b7); box-shadow: 0 2px 4px #0007; }
+#volume { width: min(13rem, 40vw); height: 24px; }
+#volume::-webkit-slider-runnable-track { height: 6px; }
+#volume::-moz-range-track { height: 6px; }
+#volume::-webkit-slider-thumb { appearance: none; width: 14px; height: 24px; margin-top: -9px; border-radius: 3px; background: linear-gradient(90deg, #fbfcfc, #c3cbce 46%, #46545d 47%, #46545d 55%, #d7dddf 56%, #a9b3b7); box-shadow: 0 2px 4px #0007; }
+#volume::-moz-range-thumb { width: 14px; height: 24px; border: 0; border-radius: 3px; background: linear-gradient(90deg, #fbfcfc, #c3cbce 46%, #46545d 47%, #46545d 55%, #d7dddf 56%, #a9b3b7); box-shadow: 0 2px 4px #0007; }
+
+.panel { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin-top: 1.2rem; }
+.panel button { font: 600 .94rem/1 Archivo, system-ui, sans-serif; color: var(--ink); cursor: pointer; }
+.power { display: flex; align-items: center; gap: .6rem; min-width: 9.6rem; padding: .8rem 1.1rem; border: 0; border-radius: 4px; background: var(--ink); color: #fff !important; }
+.power b { font-weight: 600; }
+.power span { width: 11px; height: 11px; border-radius: 50%; background: #55636c; }
+.power[aria-pressed=true] span { background: var(--needle); box-shadow: 0 0 10px 2px #ff6a45aa; }
+/* Pushed in, like the station buttons of a car radio. */
+.keys { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 6px; background: #7f8a8f; }
+.keys button, .hold { padding: .78rem .95rem; border: 0; border-radius: 3px; background: linear-gradient(#fafbfb, #cfd6d8); box-shadow: 0 2px 0 #8a959a; }
+.keys button:hover, .hold:hover { background: linear-gradient(#fff, #dde3e4); }
+.keys button[aria-pressed=true], .hold:active, .hold.down { background: #b4bec2; box-shadow: inset 0 2px 5px #0006; transform: translateY(1px); }
+.low { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; font-weight: 600; font-size: .94rem; }
+.tick { display: flex; align-items: center; gap: .45rem; cursor: pointer; }
+.tick input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); }
+.note { margin-top: 1rem; color: var(--soft); font-size: .94rem; max-width: 74ch; }
+
+.measure, .pair, .app, .install { padding: clamp(3rem, 7vw, 6rem) var(--edge) 0; }
+.measure figure { margin-top: 1.8rem; }
+.measure svg { width: 100%; height: auto; overflow: visible; }
+.grid path { stroke: var(--metal-low); fill: none; vector-effect: non-scaling-stroke; }
+.marks text { font: 500 15px Archivo, sans-serif; fill: var(--soft); text-anchor: middle; stroke: var(--metal); stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
+.marks .left { text-anchor: start; }
+path.before, path.after { fill: none; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+path.before { stroke: #b8391c; stroke-width: 2; stroke-dasharray: 5 4; }
+path.after { stroke: #07508a; stroke-width: 3.5; }
+figcaption { display: flex; flex-wrap: wrap; gap: .4rem 1.8rem; margin-top: .9rem; font-size: .94rem; color: var(--soft); }
+figcaption > span:last-child { flex-basis: 100%; max-width: 78ch; }
+.key { color: var(--ink); font-weight: 600; }
+.key::before { content: ""; display: inline-block; width: 1.7em; margin-right: .5em; vertical-align: .28em; border-top: 3px solid #07508a; }
+.key.before::before { border-top: 2px dashed #b8391c; }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.4rem clamp(2rem, 6vw, 6rem); }
+.pair p { margin-top: .9rem; max-width: 54ch; }
+.app img { width: 100%; height: auto; margin-top: 1.8rem; border-radius: 10px; box-shadow: 0 0 0 3px #7f8a8f, 0 24px 50px -24px #000a; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1.6rem clamp(1.6rem, 4vw, 3.6rem); margin-top: 2.4rem; }
+dt { font-weight: 700; }
+dd { margin-top: .2rem; color: var(--soft); }
+code { font: 500 .92em ui-monospace, "JetBrains Mono", Menlo, monospace; }
+
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 2rem clamp(1.6rem, 4vw, 3.6rem); margin-top: 1.8rem; }
+.ways p { margin-top: .4rem; }
+pre { margin-top: .8rem; padding: .95rem 1.05rem; background: var(--glass); color: var(--scale); border-radius: 5px; overflow-x: auto; font: 500 .86rem/1.6 ui-monospace, "JetBrains Mono", Menlo, monospace; }
+footer { margin-top: clamp(3.5rem, 8vw, 7rem); padding: 2.2rem var(--edge) 2.6rem; background: var(--ink); color: #cfd8dc; display: grid; gap: .6rem; }
+footer p { max-width: 78ch; }
+
+@media (max-width: 760px) {
+  .intro, .pair { grid-template-columns: minmax(0, 1fr); }
+  .fader { font-size: .72rem; }
+  .fader input { width: 24px; }
+  .marks text { font-size: 26px; }
+  nav ul { gap: 1.1rem; }
+}

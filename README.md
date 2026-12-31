@@ -19,7 +19,7 @@ Two sound apps for Linux, free and written in Rust:
 - **Out of the way.** Works with every program. Volume keys and your choice of speaker stay as they are, and it keeps going when the window is closed.
 - Bass for small speakers, width, a blend for headphones, night mode, balance, mono, your own presets, files from AutoEq and Equalizer APO, and commands for shortcuts.
 
-It needs PipeWire and WirePlumber 0.5 or later. [How to use it](docs/SPEAKER-EQ.md) · [Download](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest)
+It needs PipeWire and WirePlumber 0.5 or later. **[Try it in your browser](https://shuvam-banerji-seal.github.io/foleybench/speaker-eq/)** · [How to use it](docs/SPEAKER-EQ.md) · [Download](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest)
 
 ## Foleybench
 

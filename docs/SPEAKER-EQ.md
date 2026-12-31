@@ -40,9 +40,9 @@ Put the microphone, or the laptop, where your head usually is. Between the tones
 
 Take it as a starting point for your ears. Built-in microphones are not exact, above all in the highs, so highs are corrected less. With a measuring microphone, open its calibration file first. Lows the speaker cannot play are left alone, and holes are filled up only a little.
 
-On the computer it was made on, a soundbar went from 4.1 to 4.5 dB of unevenness to 2.5 dB, measured again with the curve switched on.
+On the computer it was made on, a soundbar went from 4.6 dB of unevenness to 2.6 dB, measured again at the same spot with the curve switched on.
 
-`speaker-eq measure` does the same in a terminal, and `speaker-eq measure --check` only listens, so you can compare before and after.
+`speaker-eq measure` does the same in a terminal, and `speaker-eq measure --check` only listens, so you can compare before and after. `--save FILE` writes down what was heard.
 
 ## Settings for your headphones
 
