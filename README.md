@@ -48,13 +48,13 @@ You need a graphics driver with Vulkan or OpenGL, and PipeWire or ALSA. Install 
 
 Both apps are separate downloads. For Speaker EQ, use `speaker-eq` in place of `foleybench` below.
 
-**Debian, Ubuntu 24.04 or later:** download the `.deb` from the [latest release](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest), then
+**Debian 13, Ubuntu 24.04 or later:** download the `.deb` from the [latest release](https://github.com/Shuvam-Banerji-Seal/foleybench/releases/latest), then
 
 ```sh
 sudo apt install ./foleybench_*_amd64.deb
 ```
 
-Speaker EQ needs Debian 13 or Ubuntu 24.10, because older ones have an older WirePlumber.
+Speaker EQ needs Debian 13 or Ubuntu 24.10 or later, because older ones have an older WirePlumber. Installing was tried on Debian 13, Ubuntu 25.10 and Fedora 43, and Foleybench on Ubuntu 24.04.
 
 **Arch, Fedora and others:** download the `.tar.gz`, then
 
